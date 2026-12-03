@@ -1,4 +1,4 @@
-/* 墨賞訂位後台 - 平板紙本訂位本樣式 v2.2 */
+/* 墨賞訂位後台 - 平板紙本訂位本樣式 v2.4 */
 :root {
     --bk-paper: #fdfcf8;
     --bk-bg: #ebe7de;
@@ -540,6 +540,29 @@ body.ms-tablet-mode #ms-book-sheet {
     border-color: var(--bk-accent);
     color: #ffffff;
 }
+.ms-auto-seat-btn {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid #1d4ed8;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.ms-auto-seat-btn:active { transform: scale(0.98); }
+.ms-clear-seat-btn {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid #d6d3d1;
+    background: #ffffff;
+    color: #57534e;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
 .ms-print-btn {
     height: 32px;
     padding: 0 12px;
@@ -570,6 +593,15 @@ body.ms-tablet-mode #ms-book-sheet {
 .ms-merge-badge.loading {
     background: #fef3c7;
     color: #92400e;
+}
+.ms-seat-hint {
+    font-size: 12px;
+    font-weight: 700;
+    color: #1d4ed8;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    padding: 2px 8px;
+    border-radius: 999px;
 }
 
 /* ================= 各桌區 (A包/B包/C台/D台/E台/F台) 即時容量條 ================= */
@@ -800,7 +832,6 @@ table.ms-ledger-table tr.ms-row-cancelled td {
     margin-top: 2px;
 }
 
-/* 蛋糕與備註標籤 */
 .ms-cake-badge {
     display: inline-flex;
     align-items: center;

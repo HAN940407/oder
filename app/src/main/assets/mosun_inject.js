@@ -7,6 +7,11 @@
     const STORAGE_KEY = 'mosun_tablet_mode_enabled';
     const ZONE_STORAGE_KEY = 'mosun_tablet_table_zones_v1';
     const WAKE_STORAGE_KEY = 'mosun_tablet_keep_awake';
+    const AUTO_SEAT_KEY = 'mosun_tablet_auto_seat_enabled';
+    let autoSeatEnabled = true;
+    try {
+        if (localStorage.getItem(AUTO_SEAT_KEY) === '0') autoSeatEnabled = false;
+    } catch (e) {}
 
     // 桌區代碼與對應容量設定
     const ZONES = ['', 'A', 'B', 'C', 'D', 'E', 'F'];
@@ -18,6 +23,7 @@
         { code: 'E', label: 'E台', cap: 9 },
         { code: 'F', label: 'F台', cap: 9 }
     ];
+    const ZONE_CAP_MAP = Object.fromEntries(ZONE_SPECS.map(z => [z.code, z.cap]));
     const ZONE_LABEL_MAP = Object.fromEntries(ZONE_SPECS.map(z => [z.code, z.label]));
 
     const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -43,7 +49,6 @@
         if (!remark || !/(壽星|慶生|生日)/.test(remark)) return 'NONE';
         const createdIso = extractCreatedDateIso(createdAt);
         if (!createdIso || !dateIso) return 'NONE';
-        // 至少前一天（或更早）訂位才有蛋糕；當日訂位無蛋糕
         return createdIso < dateIso ? 'CAKE' : 'SAME_DAY';
     }
 
@@ -116,7 +121,7 @@
     const userCode = (origTopbar && origTopbar.querySelector('p.text-xs')?.textContent.trim()) || '';
     const onsiteHref = origHeader?.querySelector('a')?.getAttribute('href') || 'https://mosuntop.tw/manasystem/OnSiteBooking/booking.php';
 
-    // ================= 防休眠（支援 Android APK Bridge 與瀏覽器 Wake Lock） =================
+    // ================= 防休眠 =================
     let wakeLockSentinel = null;
     let keepAwakeEnabled = true;
     try {
@@ -313,7 +318,6 @@
     const baseRecordBySn = new Map(baseRecords.map(r => [r.sn, r]));
     const knownSnSet = new Set(baseRecords.map(r => r.sn).filter(Boolean));
 
-    // 建立容器
     const paxSummary = document.createElement('div');
     paxSummary.id = 'ms-pax-summary';
 
@@ -346,10 +350,7 @@
         const baseTodayIso = toIsoDate(base);
         const dTmr = new Date(base);
         dTmr.setDate(dTmr.getDate() + 1);
-        return {
-            todayIso: baseTodayIso,
-            tomorrowIso: toIsoDate(dTmr)
-        };
+        return { todayIso: baseTodayIso, tomorrowIso: toIsoDate(dTmr) };
     }
 
     const { todayIso, tomorrowIso } = getTargetDates();
@@ -499,6 +500,96 @@
 
     renderPaxSummary(aggregateTwoDays(baseRecords));
 
+    // ================= 智慧自動排位演算法 (預設 CDEFAB；10位/湊10人優先開 AB) =================
+    function getMealKey(timeNum) {
+        if (timeNum >= 1130 && timeNum <= 1400) return 'LUNCH';
+        if (timeNum >= 1730 && timeNum <= 2100) return 'DINNER';
+        return 'OTHER';
+    }
+
+    function shouldOpenABFirst(groupList) {
+        if (!groupList || groupList.length === 0) return false;
+        // 1. 最早同批或前幾組內有單組 10 位，直接先開 A/B 包廂
+        const firstTime = groupList[0].timeNum;
+        if (groupList.some(r => r.timeNum === firstTime && r.pax >= 10)) return true;
+
+        // 2. 檢查從最早訂位開始累計人數：
+        //    若剛好湊成 9 位 -> C 台先開 (false)
+        //    若跳過 9 直接湊成 10 位 (例如 5+2+3=10) 或最早就有 10 位 -> AB 包廂先開 (true)
+        let sum = 0;
+        for (let i = 0; i < groupList.length; i++) {
+            sum += groupList[i].pax;
+            if (sum === 9) return false;
+            if (sum === 10) return true;
+            if (sum > 10) break;
+        }
+        return false;
+    }
+
+    function autoAssignZones(targetRecords) {
+        // 依「日期 + 餐期」分開排位，避免午晚互搶座位
+        const buckets = new Map();
+        targetRecords.forEach(r => {
+            if (r.isCancelled) return;
+            const key = `${r.dateIso}_${getMealKey(r.timeNum)}`;
+            if (!buckets.has(key)) buckets.set(key, []);
+            buckets.get(key).push(r);
+        });
+
+        let assignedCount = 0;
+        let usedABFirst = false;
+
+        buckets.forEach(list => {
+            // 依時間早到晚；同時段人數大組優先
+            list.sort((a, b) => (a.timeNum - b.timeNum) || (b.pax - a.pax) || (a.origIndex - b.origIndex));
+
+            const rem = { ...ZONE_CAP_MAP };
+            const opened = new Set();
+
+            // 先扣除人員已經手動排好的位子
+            list.forEach(r => {
+                const z = zoneMap[r.id];
+                if (z && Object.prototype.hasOwnProperty.call(rem, z)) {
+                    rem[z] -= r.pax;
+                    opened.add(z);
+                }
+            });
+
+            const unassigned = list.filter(r => !zoneMap[r.id]);
+            if (unassigned.length === 0) return;
+
+            const abFirst = shouldOpenABFirst(unassigned);
+            if (abFirst) usedABFirst = true;
+            const priorityOrder = abFirst
+                ? ['A', 'B', 'C', 'D', 'E', 'F']
+                : ['C', 'D', 'E', 'F', 'A', 'B'];
+
+            unassigned.forEach(r => {
+                // 特殊大桌（10位）優先找 10人桌（A/B/D）
+                const searchOrder = (r.pax === 10)
+                    ? (abFirst ? ['A', 'B', 'D', 'C', 'E', 'F'] : ['D', 'A', 'B', 'C', 'E', 'F'])
+                    : priorityOrder;
+
+                // 1. 優先併入「已開桌」且剩餘座位夠的桌區（照優先順序）
+                let chosen = searchOrder.find(z => opened.has(z) && rem[z] >= r.pax);
+                // 2. 若已開桌都放不下，才照順序開下一張新桌
+                if (!chosen) {
+                    chosen = searchOrder.find(z => !opened.has(z) && rem[z] >= r.pax);
+                }
+
+                if (chosen) {
+                    zoneMap[r.id] = chosen;
+                    rem[chosen] -= r.pax;
+                    opened.add(chosen);
+                    assignedCount++;
+                }
+            });
+        });
+
+        saveZones(zoneMap);
+        return { assignedCount, usedABFirst };
+    }
+
     // ================= 紙本訂位本狀態與跨頁整合 =================
     const uniqueDates = Array.from(new Set(baseRecords.map(r => r.dateIso).filter(Boolean))).sort();
     const urlParams = new URLSearchParams(window.location.search);
@@ -520,6 +611,7 @@
     let onlyUnproc = false;
     let activeRecords = baseRecords;
     let mergeStatusText = '';
+    let seatHintText = '';
     let isMerging = false;
 
     function isTabletActive() {
@@ -634,6 +726,17 @@
             return true;
         });
 
+        // 登入／切換日期後若開啟自動切位，自動幫未排位訂位切位
+        if (autoSeatEnabled && !isMerging && filtered.length > 0) {
+            const hasUnassigned = filtered.some(r => !r.isCancelled && !zoneMap[r.id]);
+            if (hasUnassigned) {
+                const autoRes = autoAssignZones(filtered);
+                if (autoRes.assignedCount > 0) {
+                    seatHintText = autoRes.usedABFirst ? '自動切位 (AB優先)' : '自動切位 (CDEFAB)';
+                }
+            }
+        }
+
         filtered.sort((a, b) => {
             if (a.dateIso !== b.dateIso) return a.dateIso.localeCompare(b.dateIso);
             if (a.timeNum !== b.timeNum) return a.timeNum - b.timeNum;
@@ -696,9 +799,11 @@
                     <button type="button" class="ms-mini-btn ${selectedDate === tomorrowIso ? 'active' : ''}" data-jump="tomorrow">明天</button>
                     <button type="button" class="ms-mini-btn ${selectedDate === 'ALL' ? 'active' : ''}" data-jump="all">本頁全部</button>
                     <button type="button" class="ms-mini-btn ${onlyUnproc ? 'active' : ''}" id="ms-only-unproc-btn">只看未確認</button>
-                    <button type="button" class="ms-print-btn" id="ms-sheet-print-btn">🖨️ 列印紙本 (A4)</button>
+                    <button type="button" class="${autoSeatEnabled ? 'ms-clear-seat-btn' : 'ms-auto-seat-btn'}" id="ms-toggle-seat-btn">${autoSeatEnabled ? '✕ 取消切位' : '🤖 自動切位'}</button>
+                    <button type="button" class="ms-print-btn" id="ms-sheet-print-btn">🖨️ 列印 (A4)</button>
                 </div>
                 <div class="ms-book-tools-right">
+                    ${seatHintText ? `<span class="ms-seat-hint">${seatHintText}</span>` : ''}
                     ${mergeStatusText ? `<span class="ms-merge-badge ${isMerging ? 'loading' : ''}">${mergeStatusText}</span>` : ''}
                     <span class="ms-book-stat-text">${totalGroups} 組 · 共 ${totalPax} 位</span>
                 </div>
@@ -869,16 +974,19 @@
         }
 
         bookSheet.querySelector('#ms-date-select').addEventListener('change', (e) => {
+            seatHintText = '';
             selectedDate = e.target.value;
             loadMergedDate(selectedDate);
         });
         bookSheet.querySelector('#ms-date-native').addEventListener('change', (e) => {
             if (!e.target.value) return;
+            seatHintText = '';
             selectedDate = e.target.value;
             loadMergedDate(selectedDate);
         });
         bookSheet.querySelectorAll('.ms-meal-btn').forEach(btn => {
             btn.addEventListener('click', () => {
+                seatHintText = '';
                 selectedMeal = btn.getAttribute('data-meal');
                 renderBookSheet();
             });
@@ -887,11 +995,29 @@
             onlyUnproc = !onlyUnproc;
             renderBookSheet();
         });
+        bookSheet.querySelector('#ms-toggle-seat-btn').addEventListener('click', () => {
+            if (autoSeatEnabled) {
+                // 取消切位：關閉自動切位並清除目前畫面排位
+                autoSeatEnabled = false;
+                try { localStorage.setItem(AUTO_SEAT_KEY, '0'); } catch (e) {}
+                filtered.forEach(r => { delete zoneMap[r.id]; });
+                saveZones(zoneMap);
+                seatHintText = '已取消切位';
+            } else {
+                // 重新開啟自動切位並立即切位
+                autoSeatEnabled = true;
+                try { localStorage.setItem(AUTO_SEAT_KEY, '1'); } catch (e) {}
+                const res = autoAssignZones(filtered);
+                seatHintText = res.usedABFirst ? '自動切位 (AB優先)' : '自動切位 (CDEFAB)';
+            }
+            renderBookSheet();
+        });
         bookSheet.querySelector('#ms-sheet-print-btn').addEventListener('click', () => {
             (window.AndroidBridge && window.AndroidBridge.printPage) ? window.AndroidBridge.printPage() : window.print();
         });
         bookSheet.querySelectorAll('[data-jump]').forEach(btn => {
             btn.addEventListener('click', () => {
+                seatHintText = '';
                 const target = btn.getAttribute('data-jump');
                 if (target === 'today') selectedDate = todayIso;
                 else if (target === 'tomorrow') selectedDate = tomorrowIso;
@@ -929,7 +1055,6 @@
                 newOrderBanner.classList.add('show');
             }
 
-            // 順便刷新今明客量統計
             const twoDay = await fetchAllPagesInRange(todayIso, tomorrowIso, true);
             renderPaxSummary(aggregateTwoDays(twoDay.records));
         } catch (e) {}
