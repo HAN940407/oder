@@ -500,25 +500,57 @@
 
     renderPaxSummary(aggregateTwoDays(baseRecords));
 
-    // ================= 智慧自動排位演算法 (預設 CDEFAB；10位/湊10人優先開 AB) =================
+    // ================= 智慧自動排位演算法 v2.5 (時間配合＋CDEFAB/ABCDEF＋90分翻桌第二輪) =================
+    const SAME_WAVE_MIN = 15;   // 同輪併桌最大時差（分鐘）
+    const TURNOVER_MIN = 90;    // 翻桌間隔（分鐘，如 11:30→13:00、17:30→19:00）
+    const TURN_CIRCLES = ['', '', '②', '③', '④'];
+
+    function toMinutes(timeNum) {
+        const h = Math.floor(timeNum / 100);
+        const m = timeNum % 100;
+        return h * 60 + m;
+    }
+
+    function getZoneEntry(id) {
+        const val = zoneMap[id];
+        if (!val) return null;
+        if (typeof val === 'string') return { z: val, t: 1 };
+        if (val && val.z) return { z: val.z, t: val.t || 1 };
+        return null;
+    }
+
+    function getZoneCode(id) {
+        const e = getZoneEntry(id);
+        return e ? e.z : '';
+    }
+
+    function formatZoneBadge(id) {
+        const e = getZoneEntry(id);
+        if (!e) return '';
+        const lbl = ZONE_LABEL_MAP[e.z] || e.z;
+        return e.t > 1 ? `${lbl}${TURN_CIRCLES[e.t] || ('#' + e.t)}` : lbl;
+    }
+
     function getMealKey(timeNum) {
         if (timeNum >= 1130 && timeNum <= 1400) return 'LUNCH';
         if (timeNum >= 1730 && timeNum <= 2100) return 'DINNER';
         return 'OTHER';
     }
 
-    function shouldOpenABFirst(groupList) {
-        if (!groupList || groupList.length === 0) return false;
-        // 1. 最早同批或前幾組內有單組 10 位，直接先開 A/B 包廂
-        const firstTime = groupList[0].timeNum;
-        if (groupList.some(r => r.timeNum === firstTime && r.pax >= 10)) return true;
+    // 判斷最早梯次是否屬於「特殊人數情況」需要從 ABCDEF 開桌：
+    // 最早同一梯次（間隔 <= 15分）內有單組 10 位，或累計人數剛好湊成 10 位（例如 5+2+3=10）→ AB 先開；
+    // 若湊成 9 位或一般情況 → 維持 CDEFAB（C台先開）。
+    function shouldOpenABFirst(sortedList) {
+        if (!sortedList || sortedList.length === 0) return false;
+        const firstMin = toMinutes(sortedList[0].timeNum);
+        const firstWave = sortedList.filter(r => (toMinutes(r.timeNum) - firstMin) <= SAME_WAVE_MIN);
 
-        // 2. 檢查從最早訂位開始累計人數：
-        //    若剛好湊成 9 位 -> C 台先開 (false)
-        //    若跳過 9 直接湊成 10 位 (例如 5+2+3=10) 或最早就有 10 位 -> AB 包廂先開 (true)
+        if (firstWave.some(r => r.pax >= 10)) return true;
+
+        // 檢查最早梯次是否剛好能湊成 10 位（且不先湊成 9 位）
         let sum = 0;
-        for (let i = 0; i < groupList.length; i++) {
-            sum += groupList[i].pax;
+        for (let i = 0; i < firstWave.length; i++) {
+            sum += firstWave[i].pax;
             if (sum === 9) return false;
             if (sum === 10) return true;
             if (sum > 10) break;
@@ -527,7 +559,6 @@
     }
 
     function autoAssignZones(targetRecords) {
-        // 依「日期 + 餐期」分開排位，避免午晚互搶座位
         const buckets = new Map();
         targetRecords.forEach(r => {
             if (r.isCancelled) return;
@@ -540,47 +571,115 @@
         let usedABFirst = false;
 
         buckets.forEach(list => {
-            // 依時間早到晚；同時段人數大組優先
+            // 依時間早到晚；同時段大組優先，避免先排小組卡住大桌
             list.sort((a, b) => (a.timeNum - b.timeNum) || (b.pax - a.pax) || (a.origIndex - b.origIndex));
 
-            const rem = { ...ZONE_CAP_MAP };
-            const opened = new Set();
+            // 每張桌記錄各輪次狀態：[{ turn: 1, startMin: 1050, used: 4 }]
+            const tableTurns = { A: [], B: [], C: [], D: [], E: [], F: [] };
 
-            // 先扣除人員已經手動排好的位子
+            // 先載入人員手動已排好的位子
             list.forEach(r => {
-                const z = zoneMap[r.id];
-                if (z && Object.prototype.hasOwnProperty.call(rem, z)) {
-                    rem[z] -= r.pax;
-                    opened.add(z);
+                const entry = getZoneEntry(r.id);
+                if (!entry || !tableTurns[entry.z]) return;
+                const tMin = toMinutes(r.timeNum);
+                const turns = tableTurns[entry.z];
+                let slot = turns.find(s => s.turn === entry.t);
+                if (!slot) {
+                    slot = { turn: entry.t, startMin: tMin, used: 0 };
+                    turns.push(slot);
                 }
+                slot.used += r.pax;
+                slot.startMin = Math.min(slot.startMin, tMin);
             });
 
-            const unassigned = list.filter(r => !zoneMap[r.id]);
+            const unassigned = list.filter(r => !getZoneEntry(r.id));
             if (unassigned.length === 0) return;
 
             const abFirst = shouldOpenABFirst(unassigned);
             if (abFirst) usedABFirst = true;
-            const priorityOrder = abFirst
+            const baseOrder = abFirst
                 ? ['A', 'B', 'C', 'D', 'E', 'F']
                 : ['C', 'D', 'E', 'F', 'A', 'B'];
 
             unassigned.forEach(r => {
-                // 特殊大桌（10位）優先找 10人桌（A/B/D）
-                const searchOrder = (r.pax === 10)
-                    ? (abFirst ? ['A', 'B', 'D', 'C', 'E', 'F'] : ['D', 'A', 'B', 'C', 'E', 'F'])
-                    : priorityOrder;
+                const tMin = toMinutes(r.timeNum);
+                const needTenTable = (r.pax === 10);
+                // 3 桌 10 位：D台 / A包 / B包；單組 10 位優先排進 10 人桌
+                const order = needTenTable
+                    ? (abFirst ? ['A', 'B', 'D'] : ['D', 'A', 'B'])
+                    : baseOrder;
 
-                // 1. 優先併入「已開桌」且剩餘座位夠的桌區（照優先順序）
-                let chosen = searchOrder.find(z => opened.has(z) && rem[z] >= r.pax);
-                // 2. 若已開桌都放不下，才照順序開下一張新桌
-                if (!chosen) {
-                    chosen = searchOrder.find(z => !opened.has(z) && rem[z] >= r.pax);
+                let chosenZone = null;
+                let chosenTurn = 1;
+
+                // 第 1 順位：併入「目前已開且同梯次（時差 <= 15分）」且剩餘座位夠的桌（不亂多開新桌）
+                for (const z of order) {
+                    const cap = ZONE_CAP_MAP[z];
+                    const matchTurn = tableTurns[z].find(s =>
+                        Math.abs(tMin - s.startMin) <= SAME_WAVE_MIN && (cap - s.used) >= r.pax
+                    );
+                    if (matchTurn) {
+                        chosenZone = z;
+                        chosenTurn = matchTurn.turn;
+                        matchTurn.used += r.pax;
+                        break;
+                    }
                 }
 
-                if (chosen) {
-                    zoneMap[r.id] = chosen;
-                    rem[chosen] -= r.pax;
-                    opened.add(chosen);
+                // 第 2 順位：照開桌順序（CDEFAB 或 ABCDEF）找還沒開的空桌（第一輪）
+                if (!chosenZone) {
+                    for (const z of order) {
+                        if (tableTurns[z].length === 0 && ZONE_CAP_MAP[z] >= r.pax) {
+                            chosenZone = z;
+                            chosenTurn = 1;
+                            tableTurns[z].push({ turn: 1, startMin: tMin, used: r.pax });
+                            break;
+                        }
+                    }
+                }
+
+                // 第 3 順位：如果第一輪空桌都已滿（或 3 桌 10 人桌都已開），進入第二輪翻桌排序（距離上一輪 >= 90 分鐘，優先翻最早開的桌）
+                if (!chosenZone) {
+                    const candidates = [];
+                    for (const z of order) {
+                        const cap = ZONE_CAP_MAP[z];
+                        if (cap < r.pax) continue;
+                        const turns = tableTurns[z];
+                        if (turns.length === 0) continue;
+                        const last = turns[turns.length - 1];
+                        if ((tMin - last.startMin) >= TURNOVER_MIN) {
+                            candidates.push({ z, lastStart: last.startMin, nextTurn: last.turn + 1, orderIdx: order.indexOf(z) });
+                        }
+                    }
+                    if (candidates.length > 0) {
+                        candidates.sort((a, b) => (a.lastStart - b.lastStart) || (a.orderIdx - b.orderIdx));
+                        const best = candidates[0];
+                        chosenZone = best.z;
+                        chosenTurn = best.nextTurn;
+                        tableTurns[best.z].push({ turn: chosenTurn, startMin: tMin, used: r.pax });
+                    }
+                }
+
+                // 第 4 順位（防呆）：若所有桌都已開且都未滿 90 分鐘，仍挑最早開且容量足夠的桌排入下一輪
+                if (!chosenZone && r.pax <= 10) {
+                    const fallback = [];
+                    for (const z of order) {
+                        if (ZONE_CAP_MAP[z] < r.pax) continue;
+                        const turns = tableTurns[z];
+                        const last = turns[turns.length - 1];
+                        if (last) fallback.push({ z, lastStart: last.startMin, nextTurn: last.turn + 1 });
+                    }
+                    if (fallback.length > 0) {
+                        fallback.sort((a, b) => a.lastStart - b.lastStart);
+                        const best = fallback[0];
+                        chosenZone = best.z;
+                        chosenTurn = best.nextTurn;
+                        tableTurns[best.z].push({ turn: chosenTurn, startMin: tMin, used: r.pax });
+                    }
+                }
+
+                if (chosenZone) {
+                    zoneMap[r.id] = { z: chosenZone, t: chosenTurn };
                     assignedCount++;
                 }
             });
@@ -685,23 +784,34 @@
     }
 
     function buildZoneBarHtml(activeRecs) {
-        const zoneTotals = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
+        const zoneTurns = { A: {}, B: {}, C: {}, D: {}, E: {}, F: {} };
         activeRecs.forEach(r => {
-            const z = zoneMap[r.id];
-            if (z && Object.prototype.hasOwnProperty.call(zoneTotals, z)) {
-                zoneTotals[z] += r.pax;
+            const e = getZoneEntry(r.id);
+            if (e && zoneTurns[e.z]) {
+                const tKey = e.t || 1;
+                zoneTurns[e.z][tKey] = (zoneTurns[e.z][tKey] || 0) + r.pax;
             }
         });
         return ZONE_SPECS.map(spec => {
-            const used = zoneTotals[spec.code] || 0;
+            const turnsObj = zoneTurns[spec.code];
+            const turnKeys = Object.keys(turnsObj).map(Number).sort((a, b) => a - b);
+            const maxSingleTurn = turnKeys.length > 0 ? Math.max(...turnKeys.map(k => turnsObj[k])) : 0;
+
             let cls = 'ms-zone-chip';
-            if (used > spec.cap) cls += ' is-over';
-            else if (used === spec.cap) cls += ' is-full';
-            else if (used > 0) cls += ' has-used';
+            if (maxSingleTurn > spec.cap) cls += ' is-over';
+            else if (maxSingleTurn === spec.cap) cls += ' is-full';
+            else if (maxSingleTurn > 0) cls += ' has-used';
+
+            let valText = `0/${spec.cap}`;
+            if (turnKeys.length === 1 && turnKeys[0] === 1) {
+                valText = `${turnsObj[1]}/${spec.cap}`;
+            } else if (turnKeys.length > 0) {
+                valText = turnKeys.map(k => `${k > 1 ? (TURN_CIRCLES[k] || ('#' + k)) : '①'}${turnsObj[k]}`).join(' ') + `/${spec.cap}`;
+            }
             return `
                 <div class="${cls}" data-zone-chip="${spec.code}">
                     <span class="ms-zone-chip-name">${spec.label}</span>
-                    <span class="ms-zone-chip-val">${used}/${spec.cap}</span>
+                    <span class="ms-zone-chip-val">${valText}</span>
                 </div>
             `;
         }).join('');
@@ -728,7 +838,7 @@
 
         // 登入／切換日期後若開啟自動切位，自動幫未排位訂位切位
         if (autoSeatEnabled && !isMerging && filtered.length > 0) {
-            const hasUnassigned = filtered.some(r => !r.isCancelled && !zoneMap[r.id]);
+            const hasUnassigned = filtered.some(r => !r.isCancelled && r.pax <= 10 && !getZoneEntry(r.id));
             if (hasUnassigned) {
                 const autoRes = autoAssignZones(filtered);
                 if (autoRes.assignedCount > 0) {
@@ -740,8 +850,8 @@
         filtered.sort((a, b) => {
             if (a.dateIso !== b.dateIso) return a.dateIso.localeCompare(b.dateIso);
             if (a.timeNum !== b.timeNum) return a.timeNum - b.timeNum;
-            const za = zoneMap[a.id] || 'ZZ';
-            const zb = zoneMap[b.id] || 'ZZ';
+            const za = getZoneCode(a.id) || 'ZZ';
+            const zb = getZoneCode(b.id) || 'ZZ';
             if (za !== zb) return za.localeCompare(zb);
             return a.origIndex - b.origIndex;
         });
@@ -858,8 +968,8 @@
             if (!checked) tr.classList.add('ms-row-unproc');
             if (r.isCancelled) tr.classList.add('ms-row-cancelled');
 
-            const curZone = zoneMap[r.id] || '';
-            const curZoneLabel = curZone ? (ZONE_LABEL_MAP[curZone] || curZone) : '';
+            const curZone = getZoneCode(r.id);
+            const curZoneLabel = formatZoneBadge(r.id);
             const slotTotal = slotPaxMap[slotKey] || 0;
             const timeCellHtml = isSlotStart
                 ? `<span class="ms-time-main">${r.timeLabel}</span><span class="ms-time-sub">${slotTotal}位</span>`
@@ -911,12 +1021,12 @@
 
             const zoneBtn = tr.querySelector('.ms-zone-btn');
             zoneBtn.addEventListener('click', () => {
-                const idx = ZONES.indexOf(zoneMap[r.id] || '');
+                const idx = ZONES.indexOf(getZoneCode(r.id));
                 const next = ZONES[(idx + 1) % ZONES.length];
-                if (next) zoneMap[r.id] = next;
+                if (next) zoneMap[r.id] = { z: next, t: 1 };
                 else delete zoneMap[r.id];
                 saveZones(zoneMap);
-                zoneBtn.textContent = next ? (ZONE_LABEL_MAP[next] || next) : '·';
+                zoneBtn.textContent = next ? formatZoneBadge(r.id) : '·';
                 zoneBtn.classList.toggle('has-zone', Boolean(next));
                 updateZoneBarOnly(filtered);
             });
