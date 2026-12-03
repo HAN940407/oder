@@ -6,7 +6,20 @@
 
     const STORAGE_KEY = 'mosun_tablet_mode_enabled';
     const ZONE_STORAGE_KEY = 'mosun_tablet_table_zones_v1';
+    const WAKE_STORAGE_KEY = 'mosun_tablet_keep_awake';
+
+    // 桌區代碼與對應容量設定
     const ZONES = ['', 'A', 'B', 'C', 'D', 'E', 'F'];
+    const ZONE_SPECS = [
+        { code: 'A', label: 'A包', cap: 10 },
+        { code: 'B', label: 'B包', cap: 10 },
+        { code: 'C', label: 'C台', cap: 9 },
+        { code: 'D', label: 'D台', cap: 10 },
+        { code: 'E', label: 'E台', cap: 9 },
+        { code: 'F', label: 'F台', cap: 9 }
+    ];
+    const ZONE_LABEL_MAP = Object.fromEntries(ZONE_SPECS.map(z => [z.code, z.label]));
+
     const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
     const IS_LIVE_SITE = /(^|\.)mosuntop\.tw$/i.test(window.location.hostname);
 
@@ -18,6 +31,20 @@
         const m = clean.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
         if (!m) return '';
         return `${m[1]}-${pad2(parseInt(m[2], 10))}-${pad2(parseInt(m[3], 10))}`;
+    }
+
+    function extractCreatedDateIso(createdAt) {
+        const m = (createdAt || '').match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
+        if (!m) return '';
+        return `${m[1]}-${pad2(parseInt(m[2], 10))}-${pad2(parseInt(m[3], 10))}`;
+    }
+
+    function getCakeStatus(remark, dateIso, createdAt) {
+        if (!remark || !/(壽星|慶生|生日)/.test(remark)) return 'NONE';
+        const createdIso = extractCreatedDateIso(createdAt);
+        if (!createdIso || !dateIso) return 'NONE';
+        // 至少前一天（或更早）訂位才有蛋糕；當日訂位無蛋糕
+        return createdIso < dateIso ? 'CAKE' : 'SAME_DAY';
     }
 
     function parseIsoParts(iso) {
@@ -89,6 +116,47 @@
     const userCode = (origTopbar && origTopbar.querySelector('p.text-xs')?.textContent.trim()) || '';
     const onsiteHref = origHeader?.querySelector('a')?.getAttribute('href') || 'https://mosuntop.tw/manasystem/OnSiteBooking/booking.php';
 
+    // ================= 防休眠（支援 Android APK Bridge 與瀏覽器 Wake Lock） =================
+    let wakeLockSentinel = null;
+    let keepAwakeEnabled = true;
+    try {
+        const savedWake = localStorage.getItem(WAKE_STORAGE_KEY);
+        if (savedWake === '0') keepAwakeEnabled = false;
+    } catch (e) {}
+
+    async function applyKeepAwake(enabled) {
+        keepAwakeEnabled = enabled;
+        try { localStorage.setItem(WAKE_STORAGE_KEY, enabled ? '1' : '0'); } catch (e) {}
+
+        if (window.AndroidBridge && typeof window.AndroidBridge.setKeepScreenOn === 'function') {
+            window.AndroidBridge.setKeepScreenOn(enabled);
+        } else if ('wakeLock' in navigator) {
+            try {
+                if (enabled) {
+                    if (!wakeLockSentinel) {
+                        wakeLockSentinel = await navigator.wakeLock.request('screen');
+                    }
+                } else if (wakeLockSentinel) {
+                    await wakeLockSentinel.release();
+                    wakeLockSentinel = null;
+                }
+            } catch (e) {}
+        }
+
+        const wakeBtn = document.getElementById('ms-wake-btn');
+        if (wakeBtn) {
+            wakeBtn.classList.toggle('active-wake', enabled);
+            wakeBtn.textContent = enabled ? '☀️ 防休眠中' : '🌙 防休眠關';
+        }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && keepAwakeEnabled) {
+            wakeLockSentinel = null;
+            applyKeepAwake(true);
+        }
+    });
+
     // 精簡頂部列
     const tabletHeader = document.createElement('div');
     tabletHeader.id = 'ms-tablet-header';
@@ -101,6 +169,8 @@
             </div>
         </div>
         <div class="ms-header-right">
+            <button type="button" class="ms-btn-ghost" id="ms-wake-btn">☀️ 防休眠中</button>
+            <button type="button" class="ms-btn-ghost" id="ms-top-reload-btn">↻ 重整</button>
             <button type="button" class="ms-btn-ghost" id="ms-top-print-btn">🖨️ 列印</button>
             <button type="button" class="ms-btn-ghost" id="ms-filter-toggle">條件篩選 ▾</button>
             <a class="ms-btn-primary" href="${onsiteHref}" target="_blank">＋現場訂位</a>
@@ -111,6 +181,16 @@
 
     tabletHeader.querySelector('#ms-drawer-toggle').addEventListener('click', () => {
         document.body.classList.toggle('ms-drawer-open');
+    });
+    tabletHeader.querySelector('#ms-wake-btn').addEventListener('click', () => {
+        applyKeepAwake(!keepAwakeEnabled);
+    });
+    tabletHeader.querySelector('#ms-top-reload-btn').addEventListener('click', () => {
+        if (window.AndroidBridge && typeof window.AndroidBridge.reloadPage === 'function') {
+            window.AndroidBridge.reloadPage();
+        } else {
+            window.location.reload();
+        }
     });
     tabletHeader.querySelector('#ms-top-print-btn').addEventListener('click', () => {
         (window.AndroidBridge && window.AndroidBridge.printPage) ? window.AndroidBridge.printPage() : window.print();
@@ -127,7 +207,21 @@
         if (origLogout) origLogout.click();
     });
 
-    // 共用列解析器（支援本頁 DOM 與背景抓取的分頁 Document）
+    // 新單提醒橫幅
+    const newOrderBanner = document.createElement('div');
+    newOrderBanner.id = 'ms-new-order-banner';
+    newOrderBanner.innerHTML = `<span id="ms-new-order-text">🔔 發現新訂位</span><span class="ms-banner-cta">點此更新</span>`;
+    newOrderBanner.addEventListener('click', () => {
+        newOrderBanner.classList.remove('show');
+        rangeCache.clear();
+        if (selectedDate !== 'ALL') {
+            loadMergedDate(selectedDate, true);
+        } else {
+            window.location.reload();
+        }
+    });
+
+    // 共用列解析器
     const checkboxHomeMap = new Map();
 
     function extractRecordsFromDoc(doc, isCurrentDom) {
@@ -217,8 +311,9 @@
 
     const baseRecords = extractRecordsFromDoc(document, true);
     const baseRecordBySn = new Map(baseRecords.map(r => [r.sn, r]));
+    const knownSnSet = new Set(baseRecords.map(r => r.sn).filter(Boolean));
 
-    // 建立今明客量條與紙本訂位本容器
+    // 建立容器
     const paxSummary = document.createElement('div');
     paxSummary.id = 'ms-pax-summary';
 
@@ -226,10 +321,10 @@
     bookSheet.id = 'ms-book-sheet';
 
     const tableContainer = document.querySelector('.table-container');
+    tableContainer.parentNode.insertBefore(newOrderBanner, tableContainer);
     tableContainer.parentNode.insertBefore(paxSummary, tableContainer);
     tableContainer.parentNode.insertBefore(bookSheet, tableContainer);
 
-    // 基準日期計算
     function getTargetDates() {
         const now = new Date();
         let base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -251,22 +346,13 @@
         const baseTodayIso = toIsoDate(base);
         const dTmr = new Date(base);
         dTmr.setDate(dTmr.getDate() + 1);
-        const dow = base.getDay();
-        const dSat = new Date(base);
-        const dSun = new Date(base);
-        if (dow !== 0) {
-            dSat.setDate(base.getDate() + (6 - dow));
-            dSun.setDate(base.getDate() + (7 - dow));
-        }
         return {
             todayIso: baseTodayIso,
-            tomorrowIso: toIsoDate(dTmr),
-            satIso: toIsoDate(dSat),
-            sunIso: toIsoDate(dSun)
+            tomorrowIso: toIsoDate(dTmr)
         };
     }
 
-    const { todayIso, tomorrowIso, satIso, sunIso } = getTargetDates();
+    const { todayIso, tomorrowIso } = getTargetDates();
 
     function buildRangeUrl(sDate, eDate) {
         const midVal = document.getElementById('ddl_Mid')?.value || '';
@@ -274,15 +360,14 @@
         return `Booking_list.php?Sdate=${sDate}&Edate=${eDate}&SortField=Date&SortOrd=A${midParam}`;
     }
 
-    // 跨頁抓取並整合指定日期區間的全部訂位（解決第 1 頁與第 2 頁同時段分開的問題）
-    const rangeCache = new Map(); // key -> { records, totalPages }
+    const rangeCache = new Map();
 
-    async function fetchAllPagesInRange(sDate, eDate) {
+    async function fetchAllPagesInRange(sDate, eDate, bypassCache) {
         const cacheKey = `${sDate}_${eDate}`;
-        if (rangeCache.has(cacheKey)) return rangeCache.get(cacheKey);
+        if (!bypassCache && rangeCache.has(cacheKey)) return rangeCache.get(cacheKey);
 
         const baseUrl = buildRangeUrl(sDate, eDate);
-        const res1 = await fetch(`${baseUrl}&Page=1`, { credentials: 'include' });
+        const res1 = await fetch(`${baseUrl}&Page=1&_t=${Date.now()}`, { credentials: 'include' });
         if (!res1.ok) throw new Error('HTTP ' + res1.status);
         const html1 = await res1.text();
         const parser = new DOMParser();
@@ -296,7 +381,7 @@
             const fetches = [];
             for (let p = 2; p <= totalPages; p++) {
                 fetches.push(
-                    fetch(`${baseUrl}&Page=${p}`, { credentials: 'include' })
+                    fetch(`${baseUrl}&Page=${p}&_t=${Date.now()}`, { credentials: 'include' })
                         .then(r => r.ok ? r.text() : '')
                         .then(t => t ? extractRecordsFromDoc(parser.parseFromString(t, 'text/html'), false) : [])
                         .catch(() => [])
@@ -305,7 +390,6 @@
             (await Promise.all(fetches)).forEach(list => { all = all.concat(list); });
         }
 
-        // 去重，若剛好存在於本頁 DOM 則沿用原本的 checkbox 參考
         const deduped = [];
         const seen = new Set();
         all.forEach((r, i) => {
@@ -325,7 +409,7 @@
         return result;
     }
 
-    // ================= 今明兩日客量統計（點擊展開各梯次） =================
+    // ================= 今明兩日客量統計 =================
     const openSlotState = {};
     let latestTwoDayStats = null;
 
@@ -432,7 +516,7 @@
         selectedDate = uniqueDates[0];
     }
 
-    let selectedMeal = 'ALL'; // 'LUNCH' | 'DINNER' | 'ALL'
+    let selectedMeal = 'ALL';
     let onlyUnproc = false;
     let activeRecords = baseRecords;
     let mergeStatusText = '';
@@ -449,8 +533,7 @@
         });
     }
 
-    // 載入指定單日的「全部分頁」，讓第 1 頁、第 2 頁同時段完全排在一起
-    async function loadMergedDate(dateIso) {
+    async function loadMergedDate(dateIso, bypassCache) {
         if (!IS_LIVE_SITE || !dateIso || dateIso === 'ALL') {
             activeRecords = baseRecords;
             mergeStatusText = '';
@@ -462,9 +545,10 @@
         mergeStatusText = '正在跨頁整合當日全部訂位...';
         renderBookSheet();
         try {
-            const res = await fetchAllPagesInRange(dateIso, dateIso);
+            const res = await fetchAllPagesInRange(dateIso, dateIso, Boolean(bypassCache));
             if (selectedDate !== dateIso) return;
             activeRecords = res.records;
+            activeRecords.forEach(r => { if (r.sn) knownSnSet.add(r.sn); });
             isMerging = false;
             mergeStatusText = res.totalPages > 1
                 ? `已自動合併 ${res.totalPages} 頁全部訂位`
@@ -478,7 +562,6 @@
         }
     }
 
-    // 跨頁抓取的列點擊「確認」時直接呼叫後台 API_CHProc.php
     async function updateRemoteProcStatus(rec, checked, cellEl) {
         try {
             const body = `id=${encodeURIComponent(rec.id)}&type=${checked ? 1 : 2}`;
@@ -509,6 +592,36 @@
         }
     }
 
+    function buildZoneBarHtml(activeRecs) {
+        const zoneTotals = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
+        activeRecs.forEach(r => {
+            const z = zoneMap[r.id];
+            if (z && Object.prototype.hasOwnProperty.call(zoneTotals, z)) {
+                zoneTotals[z] += r.pax;
+            }
+        });
+        return ZONE_SPECS.map(spec => {
+            const used = zoneTotals[spec.code] || 0;
+            let cls = 'ms-zone-chip';
+            if (used > spec.cap) cls += ' is-over';
+            else if (used === spec.cap) cls += ' is-full';
+            else if (used > 0) cls += ' has-used';
+            return `
+                <div class="${cls}" data-zone-chip="${spec.code}">
+                    <span class="ms-zone-chip-name">${spec.label}</span>
+                    <span class="ms-zone-chip-val">${used}/${spec.cap}</span>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function updateZoneBarOnly(filteredList) {
+        const bar = bookSheet.querySelector('#ms-zone-bar');
+        if (!bar) return;
+        const activeRecs = filteredList.filter(r => !r.isCancelled);
+        bar.innerHTML = buildZoneBarHtml(activeRecs);
+    }
+
     function renderBookSheet() {
         returnAllCheckboxesToTable();
 
@@ -521,7 +634,6 @@
             return true;
         });
 
-        // 嚴格依 日期 → 時段 → 桌區 → 原順序 排序
         filtered.sort((a, b) => {
             if (a.dateIso !== b.dateIso) return a.dateIso.localeCompare(b.dateIso);
             if (a.timeNum !== b.timeNum) return a.timeNum - b.timeNum;
@@ -592,6 +704,10 @@
                 </div>
             </div>
 
+            <div class="ms-zone-bar" id="ms-zone-bar">
+                ${buildZoneBarHtml(activeRecs)}
+            </div>
+
             <div class="ms-ledger-wrap">
                 <table class="ms-ledger-table">
                     <thead>
@@ -638,6 +754,7 @@
             if (r.isCancelled) tr.classList.add('ms-row-cancelled');
 
             const curZone = zoneMap[r.id] || '';
+            const curZoneLabel = curZone ? (ZONE_LABEL_MAP[curZone] || curZone) : '';
             const slotTotal = slotPaxMap[slotKey] || 0;
             const timeCellHtml = isSlotStart
                 ? `<span class="ms-time-main">${r.timeLabel}</span><span class="ms-time-sub">${slotTotal}位</span>`
@@ -648,6 +765,12 @@
                 : (r.emailText ? `<a class="ms-phone-link" href="${r.emailHref}">${r.emailText}</a>` : '—');
 
             const remarkParts = [];
+            const cakeStatus = getCakeStatus(r.remark, r.dateIso, r.createdAt);
+            if (cakeStatus === 'CAKE') {
+                remarkParts.push(`<span class="ms-cake-badge">🎂 蛋糕</span>`);
+            } else if (cakeStatus === 'SAME_DAY') {
+                remarkParts.push(`<span class="ms-nocake-badge">當日訂(無蛋糕)</span>`);
+            }
             if (r.stroller > 0) remarkParts.push(`<span class="ms-remark-meta">推車×${r.stroller}</span>`);
             if (r.amount) remarkParts.push(`<span class="ms-remark-pay">$${r.amount}</span>`);
             if (r.isCancelled) remarkParts.push(`<span class="ms-remark-meta" style="background:#fee2e2;color:#b91c1c;">已取消</span>`);
@@ -661,7 +784,7 @@
 
             tr.innerHTML = `
                 <td class="col-zone">
-                    <button type="button" class="ms-zone-btn ${curZone ? 'has-zone' : ''}" title="點擊切換桌區 A~F">${curZone || '·'}</button>
+                    <button type="button" class="ms-zone-btn ${curZone ? 'has-zone' : ''}" title="點擊切換桌區">${curZoneLabel || '·'}</button>
                 </td>
                 <td class="col-time">${timeCellHtml}</td>
                 <td class="col-proc">
@@ -688,8 +811,9 @@
                 if (next) zoneMap[r.id] = next;
                 else delete zoneMap[r.id];
                 saveZones(zoneMap);
-                zoneBtn.textContent = next || '·';
+                zoneBtn.textContent = next ? (ZONE_LABEL_MAP[next] || next) : '·';
                 zoneBtn.classList.toggle('has-zone', Boolean(next));
+                updateZoneBarOnly(filtered);
             });
 
             const cell = tr.querySelector('.ms-proc-cell');
@@ -711,7 +835,6 @@
                     });
                 }
             } else if (isTabletActive()) {
-                // 跨頁抓回的訂位：綁定獨立 checkbox 並直接呼叫原系統 API_CHProc.php
                 const remoteCb = document.createElement('input');
                 remoteCb.type = 'checkbox';
                 remoteCb.className = 'ms-remote-cb';
@@ -732,7 +855,6 @@
             ledgerTbody.appendChild(tr);
         });
 
-        // 補足空白橫線列，維持紙本美感並方便列印後手寫現場客
         const blankNeed = Math.max(2, 12 - filtered.length);
         if (filtered.length === 0) {
             const emptyTr = document.createElement('tr');
@@ -746,7 +868,6 @@
             ledgerTbody.appendChild(bTr);
         }
 
-        // 事件綁定
         bookSheet.querySelector('#ms-date-select').addEventListener('change', (e) => {
             selectedDate = e.target.value;
             loadMergedDate(selectedDate);
@@ -780,11 +901,46 @@
         });
     }
 
-    // 背景更新今明兩日客量統計
+    // ================= 每 5 分鐘背景檢查未處理新單 =================
+    async function checkNewBookingsSilently() {
+        if (!IS_LIVE_SITE || !isTabletActive()) return;
+        try {
+            const res = await fetch(`Booking_list.php?Page=1&_chk=${Date.now()}`, { credentials: 'include' });
+            if (!res.ok) return;
+            const htmlTxt = await res.text();
+            const doc = new DOMParser().parseFromString(htmlTxt, 'text/html');
+            const latestRows = extractRecordsFromDoc(doc, false);
+
+            let newUnprocCount = 0;
+            latestRows.forEach(r => {
+                if (r.sn && !knownSnSet.has(r.sn)) {
+                    knownSnSet.add(r.sn);
+                    if (!r.isChecked && !r.isCancelled) {
+                        newUnprocCount += 1;
+                    }
+                }
+            });
+
+            if (newUnprocCount > 0) {
+                const txtEl = document.getElementById('ms-new-order-text');
+                if (txtEl) {
+                    txtEl.textContent = `🔔 發現 ${newUnprocCount} 筆新的未處理訂位`;
+                }
+                newOrderBanner.classList.add('show');
+            }
+
+            // 順便刷新今明客量統計
+            const twoDay = await fetchAllPagesInRange(todayIso, tomorrowIso, true);
+            renderPaxSummary(aggregateTwoDays(twoDay.records));
+        } catch (e) {}
+    }
+
     if (IS_LIVE_SITE) {
-        fetchAllPagesInRange(todayIso, tomorrowIso)
+        fetchAllPagesInRange(todayIso, tomorrowIso, false)
             .then(res => renderPaxSummary(aggregateTwoDays(res.records)))
             .catch(() => {});
+
+        setInterval(checkNewBookingsSilently, 5 * 60 * 1000);
     }
 
     // 右下角切換鈕
@@ -800,6 +956,7 @@
         try { localStorage.setItem(STORAGE_KEY, enabled ? '1' : '0'); } catch (e) {}
 
         if (enabled) {
+            applyKeepAwake(keepAwakeEnabled);
             if (IS_LIVE_SITE && selectedDate !== 'ALL') {
                 loadMergedDate(selectedDate);
             } else {

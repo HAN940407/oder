@@ -8,10 +8,12 @@ import android.os.Bundle
 import android.os.Environment
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -32,6 +34,9 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // 預設開啟防休眠，適合櫃檯平板常駐
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         webView = WebView(this)
         setContentView(webView)
@@ -68,6 +73,32 @@ class MainActivity : AppCompatActivity() {
                     injectBookingBookUi(view)
                 }
             }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request.isForMainFrame) {
+                    val failUrl = request.url.toString()
+                    val html = """
+                        <!DOCTYPE html>
+                        <html lang="zh-TW">
+                        <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+                        <body style="font-family:sans-serif;background:#ebe7de;color:#1c1917;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+                          <div style="background:#fdfcf8;border:1px solid #cfc8bc;border-radius:16px;padding:28px;text-align:center;max-width:340px;">
+                            <div style="font-size:36px;margin-bottom:8px;">📶</div>
+                            <h2 style="margin:0 0 8px;font-size:18px;">網路連線暫時中斷</h2>
+                            <p style="margin:0 0 18px;font-size:14px;color:#57534e;">請確認平板 Wi-Fi 後點下方按鈕重新載入</p>
+                            <button onclick="location.href='$failUrl'" style="background:#c2410c;color:#fff;border:none;border-radius:10px;padding:12px 24px;font-size:15px;font-weight:700;">重新連線</button>
+                          </div>
+                        </body>
+                        </html>
+                    """.trimIndent()
+                    view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", failUrl)
+                }
+            }
         }
 
         // 支援「匯出 Excel」等檔案下載（自動帶入登入 Cookie）
@@ -92,7 +123,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 返回鍵優先回上一頁，避免誤關 App
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (webView.canGoBack()) {
@@ -152,6 +182,24 @@ class MainActivity : AppCompatActivity() {
                     .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                     .build()
                 printManager.print(jobName, printAdapter, attrs)
+            }
+        }
+
+        @JavascriptInterface
+        fun setKeepScreenOn(enabled: Boolean) {
+            runOnUiThread {
+                if (enabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun reloadPage() {
+            runOnUiThread {
+                webView.reload()
             }
         }
     }
