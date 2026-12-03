@@ -1,0 +1,823 @@
+(function () {
+    'use strict';
+
+    const table = document.querySelector('.table-container table');
+    if (!table) return;
+
+    const STORAGE_KEY = 'mosun_tablet_mode_enabled';
+    const ZONE_STORAGE_KEY = 'mosun_tablet_table_zones_v1';
+    const ZONES = ['', 'A', 'B', 'C', 'D', 'E', 'F'];
+    const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+    const IS_LIVE_SITE = /(^|\.)mosuntop\.tw$/i.test(window.location.hostname);
+
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function toIsoDate(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+
+    function normalizeDateKey(dateStr) {
+        const clean = (dateStr || '').trim();
+        const m = clean.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
+        if (!m) return '';
+        return `${m[1]}-${pad2(parseInt(m[2], 10))}-${pad2(parseInt(m[3], 10))}`;
+    }
+
+    function parseIsoParts(iso) {
+        if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+        const [y, mo, d] = iso.split('-').map(Number);
+        const dt = new Date(y, mo - 1, d);
+        return { y, mo, d, wd: isNaN(dt.getTime()) ? '' : WEEKDAYS[dt.getDay()] };
+    }
+
+    function formatDateWithWeekday(dateStr) {
+        const iso = normalizeDateKey(dateStr);
+        const p = parseIsoParts(iso);
+        if (!p) return (dateStr || '').trim();
+        return `${pad2(p.mo)}/${pad2(p.d)} (${p.wd})`;
+    }
+
+    function parseTimeNum(timeStr) {
+        const digits = (timeStr || '').replace(/\D/g, '');
+        if (!digits) return 0;
+        if (digits.length <= 2) return parseInt(digits, 10) * 100;
+        return parseInt(digits.slice(0, 4), 10);
+    }
+
+    function formatTime(timeStr) {
+        const digits = (timeStr || '').replace(/\D/g, '');
+        if (digits.length === 4) return digits.slice(0, 2) + ':' + digits.slice(2);
+        return (timeStr || '').trim();
+    }
+
+    function formatShortMonthDay(ts) {
+        const m = (ts || '').match(/\d{4}[\/-](\d{1,2})[\/-](\d{1,2})/);
+        if (!m) return '';
+        return `${parseInt(m[1], 10)}/${parseInt(m[2], 10)}`;
+    }
+
+    function loadZones() {
+        try { return JSON.parse(localStorage.getItem(ZONE_STORAGE_KEY) || '{}') || {}; }
+        catch (e) { return {}; }
+    }
+    function saveZones(map) {
+        try { localStorage.setItem(ZONE_STORAGE_KEY, JSON.stringify(map)); }
+        catch (e) {}
+    }
+    const zoneMap = loadZones();
+
+    // 標記原版區塊
+    const mainCol = document.querySelector('#myForm > .flex.min-h-screen > .flex-1.flex.flex-col');
+    if (!mainCol) return;
+
+    const origTopbar = mainCol.children[0];
+    const origHeader = mainCol.children[1];
+    if (origTopbar) origTopbar.classList.add('ms-orig-topbar');
+    if (origHeader) origHeader.classList.add('ms-orig-header');
+
+    const cardWrapper = mainCol.querySelector('.bg-white.rounded-xl.shadow-sm.mb-6');
+    const filterBox = cardWrapper ? cardWrapper.children[0] : null;
+    if (filterBox) filterBox.classList.add('ms-filter-box');
+
+    const paginationBox = cardWrapper ? cardWrapper.querySelector('.border-t') : null;
+    if (paginationBox) paginationBox.classList.add('ms-pagination-box');
+
+    // 抽屜遮罩
+    const backdrop = document.createElement('div');
+    backdrop.id = 'ms-drawer-backdrop';
+    backdrop.addEventListener('click', () => document.body.classList.remove('ms-drawer-open'));
+    document.body.appendChild(backdrop);
+
+    const storeName = (origTopbar && origTopbar.querySelector('p.font-medium')?.textContent.trim()) || '墨賞訂位本';
+    const userCode = (origTopbar && origTopbar.querySelector('p.text-xs')?.textContent.trim()) || '';
+    const onsiteHref = origHeader?.querySelector('a')?.getAttribute('href') || 'https://mosuntop.tw/manasystem/OnSiteBooking/booking.php';
+
+    // 精簡頂部列
+    const tabletHeader = document.createElement('div');
+    tabletHeader.id = 'ms-tablet-header';
+    tabletHeader.innerHTML = `
+        <div class="ms-header-left">
+            <button type="button" class="ms-menu-btn" id="ms-drawer-toggle" aria-label="開啟選單">☰</button>
+            <div class="ms-title-wrap">
+                <div class="ms-title-main">訂位本</div>
+                <div class="ms-title-sub">${storeName}${userCode ? ' · ' + userCode : ''}</div>
+            </div>
+        </div>
+        <div class="ms-header-right">
+            <button type="button" class="ms-btn-ghost" id="ms-top-print-btn">🖨️ 列印</button>
+            <button type="button" class="ms-btn-ghost" id="ms-filter-toggle">條件篩選 ▾</button>
+            <a class="ms-btn-primary" href="${onsiteHref}" target="_blank">＋現場訂位</a>
+            <button type="button" class="ms-btn-ghost" id="ms-logout-proxy">登出</button>
+        </div>
+    `;
+    mainCol.insertBefore(tabletHeader, mainCol.firstChild);
+
+    tabletHeader.querySelector('#ms-drawer-toggle').addEventListener('click', () => {
+        document.body.classList.toggle('ms-drawer-open');
+    });
+    tabletHeader.querySelector('#ms-top-print-btn').addEventListener('click', () => {
+        (window.AndroidBridge && window.AndroidBridge.printPage) ? window.AndroidBridge.printPage() : window.print();
+    });
+    const filterToggleBtn = tabletHeader.querySelector('#ms-filter-toggle');
+    filterToggleBtn.addEventListener('click', () => {
+        if (!filterBox) return;
+        const isOpen = filterBox.classList.toggle('ms-filter-open');
+        filterToggleBtn.classList.toggle('open', isOpen);
+        filterToggleBtn.textContent = isOpen ? '收合篩選 ▴' : '條件篩選 ▾';
+    });
+    tabletHeader.querySelector('#ms-logout-proxy').addEventListener('click', () => {
+        const origLogout = Array.from(origTopbar?.querySelectorAll('button') || []).find(b => b.textContent.includes('登出'));
+        if (origLogout) origLogout.click();
+    });
+
+    // 共用列解析器（支援本頁 DOM 與背景抓取的分頁 Document）
+    const checkboxHomeMap = new Map();
+
+    function extractRecordsFromDoc(doc, isCurrentDom) {
+        const out = [];
+        const rows = Array.from(doc.querySelectorAll('.table-container table tbody tr.border-b'));
+        rows.forEach((tr, idx) => {
+            const tds = tr.querySelectorAll('td');
+            if (tds.length < 14) return;
+
+            const cb = tds[0].querySelector('input.CB_IsProc');
+            const isChecked = cb ? cb.checked : false;
+
+            const snLink = tds[1].querySelector('a');
+            const snText = (snLink ? snLink.textContent : tds[1].textContent).trim();
+            const snHref = snLink ? snLink.getAttribute('href') : '#';
+
+            const name = tds[3].textContent.trim();
+            const phoneLink = tds[4].querySelector('a');
+            const phoneText = (phoneLink ? phoneLink.textContent : tds[4].textContent).trim();
+            const phoneHref = phoneLink ? phoneLink.getAttribute('href') : '';
+
+            const emailLink = tds[5].querySelector('a');
+            const emailText = (emailLink ? emailLink.textContent : tds[5].textContent).trim();
+            const emailHref = emailLink ? emailLink.getAttribute('href') : '';
+
+            const rawDate = tds[6].textContent.trim();
+            const rawTime = tds[7].textContent.trim();
+            const pax = parseInt(tds[8].textContent.trim(), 10) || 0;
+            const stroller = parseInt(tds[9].textContent.trim(), 10) || 0;
+            const amount = tds[10].textContent.trim();
+            const payMethod = tds[11].textContent.trim();
+            const statusBadge = tds[12].querySelector('.status-badge');
+            const statusText = (statusBadge ? statusBadge.textContent : tds[12].textContent).trim();
+            const bkType = tds[13].textContent.trim();
+
+            const detailBtn = tds[14]?.querySelector('.toggle-details');
+            let rowId = detailBtn ? detailBtn.getAttribute('data-id') : '';
+            if (!rowId && cb && cb.getAttribute('data-param')) {
+                try { rowId = JSON.parse(cb.getAttribute('data-param')).id || ''; } catch (e) {}
+            }
+            if (!rowId) rowId = snText;
+
+            const expandedRow = (rowId && doc.getElementById(`details-${rowId}`)) || tr.nextElementSibling;
+            let createdAt = '', updatedAt = '', updater = '', remark = '';
+            if (expandedRow && expandedRow.classList.contains('expanded-row')) {
+                const detailDivs = expandedRow.querySelectorAll('.grid > div');
+                if (detailDivs[0]) createdAt = detailDivs[0].querySelectorAll('p')[1]?.textContent.trim() || '';
+                if (detailDivs[1]) updatedAt = detailDivs[1].querySelectorAll('p')[1]?.textContent.trim() || '';
+                if (detailDivs[2]) updater = detailDivs[2].querySelectorAll('p')[1]?.textContent.trim() || '';
+                if (detailDivs[3]) remark = detailDivs[3].querySelectorAll('p')[1]?.textContent.trim() || '';
+            }
+
+            if (isCurrentDom && cb) {
+                checkboxHomeMap.set(cb, { td: tds[0], cell: null });
+            }
+
+            out.push({
+                id: String(rowId),
+                cb: isCurrentDom ? cb : null,
+                isChecked,
+                sn: snText,
+                snHref,
+                name,
+                phoneText,
+                phoneHref,
+                emailText,
+                emailHref,
+                dateIso: normalizeDateKey(rawDate),
+                timeNum: parseTimeNum(rawTime),
+                timeLabel: formatTime(rawTime),
+                pax,
+                stroller,
+                amount,
+                payMethod,
+                statusText,
+                bkType,
+                createdAt,
+                updatedAt,
+                updater,
+                remark,
+                isCancelled: statusText.includes('取消'),
+                origIndex: idx
+            });
+        });
+        return out;
+    }
+
+    const baseRecords = extractRecordsFromDoc(document, true);
+    const baseRecordBySn = new Map(baseRecords.map(r => [r.sn, r]));
+
+    // 建立今明客量條與紙本訂位本容器
+    const paxSummary = document.createElement('div');
+    paxSummary.id = 'ms-pax-summary';
+
+    const bookSheet = document.createElement('div');
+    bookSheet.id = 'ms-book-sheet';
+
+    const tableContainer = document.querySelector('.table-container');
+    tableContainer.parentNode.insertBefore(paxSummary, tableContainer);
+    tableContainer.parentNode.insertBefore(bookSheet, tableContainer);
+
+    // 基準日期計算
+    function getTargetDates() {
+        const now = new Date();
+        let base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const todayIso = toIsoDate(base);
+        const tmr = new Date(base);
+        tmr.setDate(tmr.getDate() + 1);
+        const tomorrowIso = toIsoDate(tmr);
+
+        if (!IS_LIVE_SITE) {
+            const hasMatch = baseRecords.some(r => r.dateIso === todayIso || r.dateIso === tomorrowIso);
+            if (!hasMatch && baseRecords.length > 0) {
+                const sorted = baseRecords.map(r => r.dateIso).filter(Boolean).sort();
+                if (sorted.length > 0) {
+                    const [y, mo, d] = sorted[0].split('-').map(Number);
+                    base = new Date(y, mo - 1, d);
+                }
+            }
+        }
+        const baseTodayIso = toIsoDate(base);
+        const dTmr = new Date(base);
+        dTmr.setDate(dTmr.getDate() + 1);
+        const dow = base.getDay();
+        const dSat = new Date(base);
+        const dSun = new Date(base);
+        if (dow !== 0) {
+            dSat.setDate(base.getDate() + (6 - dow));
+            dSun.setDate(base.getDate() + (7 - dow));
+        }
+        return {
+            todayIso: baseTodayIso,
+            tomorrowIso: toIsoDate(dTmr),
+            satIso: toIsoDate(dSat),
+            sunIso: toIsoDate(dSun)
+        };
+    }
+
+    const { todayIso, tomorrowIso, satIso, sunIso } = getTargetDates();
+
+    function buildRangeUrl(sDate, eDate) {
+        const midVal = document.getElementById('ddl_Mid')?.value || '';
+        const midParam = midVal ? `&Mid=${encodeURIComponent(midVal)}` : '';
+        return `Booking_list.php?Sdate=${sDate}&Edate=${eDate}&SortField=Date&SortOrd=A${midParam}`;
+    }
+
+    // 跨頁抓取並整合指定日期區間的全部訂位（解決第 1 頁與第 2 頁同時段分開的問題）
+    const rangeCache = new Map(); // key -> { records, totalPages }
+
+    async function fetchAllPagesInRange(sDate, eDate) {
+        const cacheKey = `${sDate}_${eDate}`;
+        if (rangeCache.has(cacheKey)) return rangeCache.get(cacheKey);
+
+        const baseUrl = buildRangeUrl(sDate, eDate);
+        const res1 = await fetch(`${baseUrl}&Page=1`, { credentials: 'include' });
+        if (!res1.ok) throw new Error('HTTP ' + res1.status);
+        const html1 = await res1.text();
+        const parser = new DOMParser();
+        const doc1 = parser.parseFromString(html1, 'text/html');
+
+        let all = extractRecordsFromDoc(doc1, false);
+        const mPages = (doc1.body?.textContent || '').match(/共\s*(\d+)\s*頁/);
+        const totalPages = mPages ? Math.min(parseInt(mPages[1], 10), 15) : 1;
+
+        if (totalPages > 1) {
+            const fetches = [];
+            for (let p = 2; p <= totalPages; p++) {
+                fetches.push(
+                    fetch(`${baseUrl}&Page=${p}`, { credentials: 'include' })
+                        .then(r => r.ok ? r.text() : '')
+                        .then(t => t ? extractRecordsFromDoc(parser.parseFromString(t, 'text/html'), false) : [])
+                        .catch(() => [])
+                );
+            }
+            (await Promise.all(fetches)).forEach(list => { all = all.concat(list); });
+        }
+
+        // 去重，若剛好存在於本頁 DOM 則沿用原本的 checkbox 參考
+        const deduped = [];
+        const seen = new Set();
+        all.forEach((r, i) => {
+            const key = r.sn || r.id || `row_${i}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            const localMatch = baseRecordBySn.get(r.sn);
+            if (localMatch && localMatch.cb) {
+                r.cb = localMatch.cb;
+                r.isChecked = localMatch.cb.checked;
+            }
+            deduped.push(r);
+        });
+
+        const result = { records: deduped, totalPages };
+        rangeCache.set(cacheKey, result);
+        return result;
+    }
+
+    // ================= 今明兩日客量統計（點擊展開各梯次） =================
+    const openSlotState = {};
+    let latestTwoDayStats = null;
+
+    function aggregateTwoDays(list) {
+        const initDay = () => ({ lunchPax: 0, lunchCnt: 0, lunchSlots: {}, dinnerPax: 0, dinnerCnt: 0, dinnerSlots: {}, otherPax: 0 });
+        const stats = { [todayIso]: initDay(), [tomorrowIso]: initDay() };
+        const seenSn = new Set();
+
+        list.forEach(r => {
+            if (r.isCancelled || !stats[r.dateIso]) return;
+            if (r.sn) {
+                if (seenSn.has(r.sn)) return;
+                seenSn.add(r.sn);
+            }
+            const b = stats[r.dateIso];
+            const tLabel = r.timeLabel || formatTime(String(r.timeNum));
+            if (r.timeNum >= 1130 && r.timeNum <= 1400) {
+                b.lunchPax += r.pax; b.lunchCnt += 1;
+                if (!b.lunchSlots[tLabel]) b.lunchSlots[tLabel] = { pax: 0, cnt: 0, num: r.timeNum };
+                b.lunchSlots[tLabel].pax += r.pax; b.lunchSlots[tLabel].cnt += 1;
+            } else if (r.timeNum >= 1730 && r.timeNum <= 2100) {
+                b.dinnerPax += r.pax; b.dinnerCnt += 1;
+                if (!b.dinnerSlots[tLabel]) b.dinnerSlots[tLabel] = { pax: 0, cnt: 0, num: r.timeNum };
+                b.dinnerSlots[tLabel].pax += r.pax; b.dinnerSlots[tLabel].cnt += 1;
+            } else {
+                b.otherPax += r.pax;
+            }
+        });
+        return stats;
+    }
+
+    function renderBreakdownHtml(slotsObj) {
+        const entries = Object.entries(slotsObj).sort((a, b) => a[1].num - b[1].num);
+        if (entries.length === 0) return '<span style="font-size:13px;color:#78716c;">此時段尚無訂位</span>';
+        return entries.map(([tLabel, info]) => `
+            <span class="ms-wave-pill">
+                <span class="ms-wave-time">${tLabel}</span>
+                <span class="ms-wave-pax">${info.pax}位</span>
+                <span class="ms-wave-cnt">(${info.cnt}組)</span>
+            </span>
+        `).join('');
+    }
+
+    function renderDayCard(label, badgeClass, dateIso, stat) {
+        const total = stat.lunchPax + stat.dinnerPax + stat.otherPax;
+        const opened = openSlotState[dateIso] || '';
+        const bd = opened === 'lunch' ? renderBreakdownHtml(stat.lunchSlots) : (opened === 'dinner' ? renderBreakdownHtml(stat.dinnerSlots) : '');
+        return `
+            <div class="ms-day-card">
+                <div class="ms-day-head">
+                    <div class="ms-day-title">
+                        <span class="ms-day-badge ${badgeClass}">${label}</span>
+                        <span>${formatDateWithWeekday(dateIso)}</span>
+                    </div>
+                    <span class="ms-day-total">共 ${total} 位</span>
+                </div>
+                <div class="ms-slot-grid">
+                    <div class="ms-slot-box lunch ${opened === 'lunch' ? 'is-open' : ''}" data-day="${dateIso}" data-slot="lunch">
+                        <div><span class="ms-slot-name">午 ${opened === 'lunch' ? '▴' : '▾'}</span><span class="ms-slot-range">11:30–14:00</span></div>
+                        <div class="ms-slot-val"><span class="ms-slot-num">${stat.lunchPax}</span> 位<span class="ms-slot-groups">${stat.lunchCnt} 組</span></div>
+                    </div>
+                    <div class="ms-slot-box dinner ${opened === 'dinner' ? 'is-open' : ''}" data-day="${dateIso}" data-slot="dinner">
+                        <div><span class="ms-slot-name">晚 ${opened === 'dinner' ? '▴' : '▾'}</span><span class="ms-slot-range">17:30–21:00</span></div>
+                        <div class="ms-slot-val"><span class="ms-slot-num">${stat.dinnerPax}</span> 位<span class="ms-slot-groups">${stat.dinnerCnt} 組</span></div>
+                    </div>
+                </div>
+                <div class="ms-slot-breakdown ${opened ? 'open' : ''}">${bd}</div>
+            </div>
+        `;
+    }
+
+    function renderPaxSummary(stats) {
+        latestTwoDayStats = stats;
+        paxSummary.innerHTML =
+            renderDayCard('今天', 'today', todayIso, stats[todayIso]) +
+            renderDayCard('明天', 'tomorrow', tomorrowIso, stats[tomorrowIso]);
+
+        paxSummary.querySelectorAll('.ms-slot-box').forEach(box => {
+            box.addEventListener('click', () => {
+                const day = box.getAttribute('data-day');
+                const slot = box.getAttribute('data-slot');
+                openSlotState[day] = (openSlotState[day] === slot) ? '' : slot;
+                renderPaxSummary(latestTwoDayStats);
+            });
+        });
+    }
+
+    renderPaxSummary(aggregateTwoDays(baseRecords));
+
+    // ================= 紙本訂位本狀態與跨頁整合 =================
+    const uniqueDates = Array.from(new Set(baseRecords.map(r => r.dateIso).filter(Boolean))).sort();
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlSdate = urlParams.get('Sdate') || '';
+    const urlEdate = urlParams.get('Edate') || '';
+
+    let selectedDate = 'ALL';
+    if (urlSdate && urlSdate === urlEdate) {
+        selectedDate = urlSdate;
+    } else if (uniqueDates.includes(tomorrowIso)) {
+        selectedDate = tomorrowIso;
+    } else if (uniqueDates.includes(todayIso)) {
+        selectedDate = todayIso;
+    } else if (uniqueDates.length > 0) {
+        selectedDate = uniqueDates[0];
+    }
+
+    let selectedMeal = 'ALL'; // 'LUNCH' | 'DINNER' | 'ALL'
+    let onlyUnproc = false;
+    let activeRecords = baseRecords;
+    let mergeStatusText = '';
+    let isMerging = false;
+
+    function isTabletActive() {
+        return document.body.classList.contains('ms-tablet-mode');
+    }
+
+    function returnAllCheckboxesToTable() {
+        checkboxHomeMap.forEach((info, cb) => {
+            info.td.appendChild(cb);
+            info.cell = null;
+        });
+    }
+
+    // 載入指定單日的「全部分頁」，讓第 1 頁、第 2 頁同時段完全排在一起
+    async function loadMergedDate(dateIso) {
+        if (!IS_LIVE_SITE || !dateIso || dateIso === 'ALL') {
+            activeRecords = baseRecords;
+            mergeStatusText = '';
+            isMerging = false;
+            renderBookSheet();
+            return;
+        }
+        isMerging = true;
+        mergeStatusText = '正在跨頁整合當日全部訂位...';
+        renderBookSheet();
+        try {
+            const res = await fetchAllPagesInRange(dateIso, dateIso);
+            if (selectedDate !== dateIso) return;
+            activeRecords = res.records;
+            isMerging = false;
+            mergeStatusText = res.totalPages > 1
+                ? `已自動合併 ${res.totalPages} 頁全部訂位`
+                : `已載入當日完整訂位`;
+            renderBookSheet();
+        } catch (e) {
+            isMerging = false;
+            activeRecords = baseRecords;
+            mergeStatusText = '';
+            renderBookSheet();
+        }
+    }
+
+    // 跨頁抓取的列點擊「確認」時直接呼叫後台 API_CHProc.php
+    async function updateRemoteProcStatus(rec, checked, cellEl) {
+        try {
+            const body = `id=${encodeURIComponent(rec.id)}&type=${checked ? 1 : 2}`;
+            const res = await fetch('API_CHProc.php', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                body
+            });
+            const txt = (await res.text()).trim();
+            if (txt === 'errorParam' || txt === 'Error') {
+                alert('參數傳遞錯誤，請重新整理後再試');
+                rec.isChecked = !checked;
+            } else {
+                rec.isChecked = checked;
+            }
+        } catch (e) {
+            alert('更新確認狀態失敗，請檢查網路連線');
+            rec.isChecked = !checked;
+        }
+        if (cellEl) {
+            cellEl.classList.toggle('is-checked', rec.isChecked);
+            const m = cellEl.querySelector('.ms-proc-mark');
+            if (m) m.textContent = rec.isChecked ? '✓' : '';
+            const inp = cellEl.querySelector('input');
+            if (inp) inp.checked = rec.isChecked;
+            cellEl.closest('tr')?.classList.toggle('ms-row-unproc', !rec.isChecked);
+        }
+    }
+
+    function renderBookSheet() {
+        returnAllCheckboxesToTable();
+
+        const filtered = activeRecords.filter(r => {
+            if (selectedDate !== 'ALL' && r.dateIso !== selectedDate) return false;
+            if (selectedMeal === 'LUNCH' && !(r.timeNum >= 1130 && r.timeNum <= 1400)) return false;
+            if (selectedMeal === 'DINNER' && !(r.timeNum >= 1730 && r.timeNum <= 2100)) return false;
+            const checked = r.cb ? r.cb.checked : r.isChecked;
+            if (onlyUnproc && checked) return false;
+            return true;
+        });
+
+        // 嚴格依 日期 → 時段 → 桌區 → 原順序 排序
+        filtered.sort((a, b) => {
+            if (a.dateIso !== b.dateIso) return a.dateIso.localeCompare(b.dateIso);
+            if (a.timeNum !== b.timeNum) return a.timeNum - b.timeNum;
+            const za = zoneMap[a.id] || 'ZZ';
+            const zb = zoneMap[b.id] || 'ZZ';
+            if (za !== zb) return za.localeCompare(zb);
+            return a.origIndex - b.origIndex;
+        });
+
+        const activeRecs = filtered.filter(r => !r.isCancelled);
+        const totalPax = activeRecs.reduce((acc, r) => acc + r.pax, 0);
+        const totalGroups = activeRecs.length;
+
+        const slotPaxMap = {};
+        activeRecs.forEach(r => {
+            const key = `${r.dateIso}_${r.timeLabel}`;
+            slotPaxMap[key] = (slotPaxMap[key] || 0) + r.pax;
+        });
+
+        const p = selectedDate !== 'ALL' ? parseIsoParts(selectedDate) : null;
+        const dateHeadingHtml = p
+            ? `<span class="ms-hand-val">${p.mo}</span> 月 <span class="ms-hand-val">${p.d}</span> 日 / 星期 <span class="ms-hand-val ms-hand-wd">${p.wd}</span>`
+            : `<span class="ms-hand-val" style="min-width:110px;font-size:22px;">本頁全部日期</span>`;
+
+        const allOptionDates = Array.from(new Set([...uniqueDates, todayIso, tomorrowIso, ...(selectedDate !== 'ALL' ? [selectedDate] : [])])).filter(Boolean).sort();
+        const dateOptionsHtml =
+            `<option value="ALL" ${selectedDate === 'ALL' ? 'selected' : ''}>本頁全部日期 (${baseRecords.length}筆)</option>` +
+            allOptionDates.map(d => {
+                const tag = d === todayIso ? ' [今天]' : (d === tomorrowIso ? ' [明天]' : '');
+                return `<option value="${d}" ${selectedDate === d ? 'selected' : ''}>${formatDateWithWeekday(d)}${tag}</option>`;
+            }).join('');
+
+        const mealPrintLabel = selectedMeal === 'LUNCH' ? '午' : (selectedMeal === 'DINNER' ? '晚' : '全天');
+
+        bookSheet.innerHTML = `
+            <div class="ms-book-topbar">
+                <div class="ms-ledger-date-heading">
+                    ${dateHeadingHtml}
+                    <span class="ms-date-controls">
+                        <select class="ms-date-picker-select" id="ms-date-select" aria-label="切換日期">
+                            ${dateOptionsHtml}
+                        </select>
+                        <input type="date" class="ms-date-picker-input" id="ms-date-native" value="${selectedDate !== 'ALL' ? selectedDate : todayIso}" aria-label="選擇任意日期">
+                    </span>
+                </div>
+                <div class="ms-meal-heading">
+                    <span class="ms-meal-label">餐期：</span>
+                    <span class="ms-meal-print-val">${mealPrintLabel}</span>
+                    <div class="ms-meal-tabs" role="group">
+                        <button type="button" class="ms-meal-btn ${selectedMeal === 'LUNCH' ? 'active' : ''}" data-meal="LUNCH">午</button>
+                        <button type="button" class="ms-meal-btn ${selectedMeal === 'DINNER' ? 'active' : ''}" data-meal="DINNER">晚</button>
+                        <button type="button" class="ms-meal-btn ${selectedMeal === 'ALL' ? 'active' : ''}" data-meal="ALL">全天</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="ms-book-toolbar">
+                <div class="ms-book-tools-left">
+                    <button type="button" class="ms-mini-btn ${selectedDate === todayIso ? 'active' : ''}" data-jump="today">今天</button>
+                    <button type="button" class="ms-mini-btn ${selectedDate === tomorrowIso ? 'active' : ''}" data-jump="tomorrow">明天</button>
+                    <button type="button" class="ms-mini-btn ${selectedDate === 'ALL' ? 'active' : ''}" data-jump="all">本頁全部</button>
+                    <button type="button" class="ms-mini-btn ${onlyUnproc ? 'active' : ''}" id="ms-only-unproc-btn">只看未確認</button>
+                    <button type="button" class="ms-print-btn" id="ms-sheet-print-btn">🖨️ 列印紙本 (A4)</button>
+                </div>
+                <div class="ms-book-tools-right">
+                    ${mergeStatusText ? `<span class="ms-merge-badge ${isMerging ? 'loading' : ''}">${mergeStatusText}</span>` : ''}
+                    <span class="ms-book-stat-text">${totalGroups} 組 · 共 ${totalPax} 位</span>
+                </div>
+            </div>
+
+            <div class="ms-ledger-wrap">
+                <table class="ms-ledger-table">
+                    <thead>
+                        <tr>
+                            <th class="col-zone">桌區</th>
+                            <th class="col-time">時間</th>
+                            <th class="col-proc">確認</th>
+                            <th class="col-name">姓名</th>
+                            <th class="col-pax">人數</th>
+                            <th class="col-phone">電話</th>
+                            <th class="col-remark">備註</th>
+                            <th class="col-recorder">記錄人<br>填寫日</th>
+                        </tr>
+                    </thead>
+                    <tbody id="ms-ledger-tbody"></tbody>
+                </table>
+            </div>
+        `;
+
+        const ledgerTbody = bookSheet.querySelector('#ms-ledger-tbody');
+        let lastDate = null;
+        let lastSlotKey = null;
+
+        filtered.forEach(r => {
+            if (selectedDate === 'ALL' && r.dateIso !== lastDate) {
+                lastDate = r.dateIso;
+                lastSlotKey = null;
+                const dayRecs = filtered.filter(x => x.dateIso === r.dateIso && !x.isCancelled);
+                const dayPax = dayRecs.reduce((acc, x) => acc + x.pax, 0);
+                const sepTr = document.createElement('tr');
+                sepTr.className = 'ms-date-sep-row';
+                sepTr.innerHTML = `<td colspan="8">${formatDateWithWeekday(r.dateIso)}　—　${dayRecs.length} 組 · ${dayPax} 位</td>`;
+                ledgerTbody.appendChild(sepTr);
+            }
+
+            const slotKey = `${r.dateIso}_${r.timeLabel}`;
+            const isSlotStart = (slotKey !== lastSlotKey);
+            lastSlotKey = slotKey;
+
+            const checked = r.cb ? r.cb.checked : r.isChecked;
+            const tr = document.createElement('tr');
+            if (isSlotStart) tr.classList.add('ms-slot-start');
+            if (!checked) tr.classList.add('ms-row-unproc');
+            if (r.isCancelled) tr.classList.add('ms-row-cancelled');
+
+            const curZone = zoneMap[r.id] || '';
+            const slotTotal = slotPaxMap[slotKey] || 0;
+            const timeCellHtml = isSlotStart
+                ? `<span class="ms-time-main">${r.timeLabel}</span><span class="ms-time-sub">${slotTotal}位</span>`
+                : `<span class="ms-time-cont" title="${r.timeLabel}"></span>`;
+
+            const contactHtml = r.phoneText
+                ? `<a class="ms-phone-link" href="${r.phoneHref}">${r.phoneText}</a>`
+                : (r.emailText ? `<a class="ms-phone-link" href="${r.emailHref}">${r.emailText}</a>` : '—');
+
+            const remarkParts = [];
+            if (r.stroller > 0) remarkParts.push(`<span class="ms-remark-meta">推車×${r.stroller}</span>`);
+            if (r.amount) remarkParts.push(`<span class="ms-remark-pay">$${r.amount}</span>`);
+            if (r.isCancelled) remarkParts.push(`<span class="ms-remark-meta" style="background:#fee2e2;color:#b91c1c;">已取消</span>`);
+            if (r.remark) remarkParts.push(`<span class="ms-remark-text">${r.remark}</span>`);
+
+            const shortDate = formatShortMonthDay(r.createdAt);
+            const recorderText = [r.updater || (r.bkType.includes('網路') ? '網路' : ''), shortDate].filter(Boolean).join('<br>');
+            const typeDot = r.bkType.includes('網路')
+                ? '<span class="ms-type-dot online">網</span>'
+                : '<span class="ms-type-dot onsite">現</span>';
+
+            tr.innerHTML = `
+                <td class="col-zone">
+                    <button type="button" class="ms-zone-btn ${curZone ? 'has-zone' : ''}" title="點擊切換桌區 A~F">${curZone || '·'}</button>
+                </td>
+                <td class="col-time">${timeCellHtml}</td>
+                <td class="col-proc">
+                    <label class="ms-proc-cell ${checked ? 'is-checked' : ''}">
+                        <span class="ms-proc-mark">${checked ? '✓' : ''}</span>
+                    </label>
+                </td>
+                <td class="col-name">
+                    <a class="ms-name-link" href="${r.snHref}">${r.name || '（未填）'}</a>${typeDot}
+                </td>
+                <td class="col-pax">${r.pax >= 6 ? `<span class="ms-pax-big">${r.pax}</span>` : r.pax}</td>
+                <td class="col-phone">
+                    ${contactHtml}
+                    <span class="ms-sn-sub">${r.sn}</span>
+                </td>
+                <td class="col-remark">${remarkParts.join(' ') || ''}</td>
+                <td class="col-recorder">${recorderText || '—'}</td>
+            `;
+
+            const zoneBtn = tr.querySelector('.ms-zone-btn');
+            zoneBtn.addEventListener('click', () => {
+                const idx = ZONES.indexOf(zoneMap[r.id] || '');
+                const next = ZONES[(idx + 1) % ZONES.length];
+                if (next) zoneMap[r.id] = next;
+                else delete zoneMap[r.id];
+                saveZones(zoneMap);
+                zoneBtn.textContent = next || '·';
+                zoneBtn.classList.toggle('has-zone', Boolean(next));
+            });
+
+            const cell = tr.querySelector('.ms-proc-cell');
+            if (r.cb && isTabletActive()) {
+                cell.appendChild(r.cb);
+                checkboxHomeMap.get(r.cb).cell = cell;
+                if (!r.cb.dataset.msBound) {
+                    r.cb.dataset.msBound = '1';
+                    r.cb.addEventListener('change', () => {
+                        const c = r.cb.checked;
+                        r.isChecked = c;
+                        const activeCell = checkboxHomeMap.get(r.cb)?.cell;
+                        if (activeCell) {
+                            activeCell.classList.toggle('is-checked', c);
+                            const m = activeCell.querySelector('.ms-proc-mark');
+                            if (m) m.textContent = c ? '✓' : '';
+                            activeCell.closest('tr')?.classList.toggle('ms-row-unproc', !c);
+                        }
+                    });
+                }
+            } else if (isTabletActive()) {
+                // 跨頁抓回的訂位：綁定獨立 checkbox 並直接呼叫原系統 API_CHProc.php
+                const remoteCb = document.createElement('input');
+                remoteCb.type = 'checkbox';
+                remoteCb.className = 'ms-remote-cb';
+                remoteCb.checked = r.isChecked;
+                remoteCb.addEventListener('change', () => {
+                    if (IS_LIVE_SITE) {
+                        updateRemoteProcStatus(r, remoteCb.checked, cell);
+                    } else {
+                        r.isChecked = remoteCb.checked;
+                        cell.classList.toggle('is-checked', r.isChecked);
+                        cell.querySelector('.ms-proc-mark').textContent = r.isChecked ? '✓' : '';
+                        tr.classList.toggle('ms-row-unproc', !r.isChecked);
+                    }
+                });
+                cell.appendChild(remoteCb);
+            }
+
+            ledgerTbody.appendChild(tr);
+        });
+
+        // 補足空白橫線列，維持紙本美感並方便列印後手寫現場客
+        const blankNeed = Math.max(2, 12 - filtered.length);
+        if (filtered.length === 0) {
+            const emptyTr = document.createElement('tr');
+            emptyTr.innerHTML = `<td colspan="8" style="text-align:center;padding:24px 12px;color:#78716c;font-weight:600;">目前日期與餐期條件下沒有訂位資料</td>`;
+            ledgerTbody.appendChild(emptyTr);
+        }
+        for (let i = 0; i < blankNeed; i++) {
+            const bTr = document.createElement('tr');
+            bTr.className = 'ms-blank-row';
+            bTr.innerHTML = '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
+            ledgerTbody.appendChild(bTr);
+        }
+
+        // 事件綁定
+        bookSheet.querySelector('#ms-date-select').addEventListener('change', (e) => {
+            selectedDate = e.target.value;
+            loadMergedDate(selectedDate);
+        });
+        bookSheet.querySelector('#ms-date-native').addEventListener('change', (e) => {
+            if (!e.target.value) return;
+            selectedDate = e.target.value;
+            loadMergedDate(selectedDate);
+        });
+        bookSheet.querySelectorAll('.ms-meal-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                selectedMeal = btn.getAttribute('data-meal');
+                renderBookSheet();
+            });
+        });
+        bookSheet.querySelector('#ms-only-unproc-btn').addEventListener('click', () => {
+            onlyUnproc = !onlyUnproc;
+            renderBookSheet();
+        });
+        bookSheet.querySelector('#ms-sheet-print-btn').addEventListener('click', () => {
+            (window.AndroidBridge && window.AndroidBridge.printPage) ? window.AndroidBridge.printPage() : window.print();
+        });
+        bookSheet.querySelectorAll('[data-jump]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const target = btn.getAttribute('data-jump');
+                if (target === 'today') selectedDate = todayIso;
+                else if (target === 'tomorrow') selectedDate = tomorrowIso;
+                else if (target === 'all') selectedDate = 'ALL';
+                loadMergedDate(selectedDate);
+            });
+        });
+    }
+
+    // 背景更新今明兩日客量統計
+    if (IS_LIVE_SITE) {
+        fetchAllPagesInRange(todayIso, tomorrowIso)
+            .then(res => renderPaxSummary(aggregateTwoDays(res.records)))
+            .catch(() => {});
+    }
+
+    // 右下角切換鈕
+    const fab = document.createElement('button');
+    fab.type = 'button';
+    fab.id = 'ms-mode-fab';
+    document.body.appendChild(fab);
+
+    function setTabletMode(enabled) {
+        document.body.classList.toggle('ms-tablet-mode', enabled);
+        document.body.classList.remove('ms-drawer-open');
+        fab.textContent = enabled ? '切換原版' : '訂位本模式';
+        try { localStorage.setItem(STORAGE_KEY, enabled ? '1' : '0'); } catch (e) {}
+
+        if (enabled) {
+            if (IS_LIVE_SITE && selectedDate !== 'ALL') {
+                loadMergedDate(selectedDate);
+            } else {
+                renderBookSheet();
+            }
+        } else {
+            returnAllCheckboxesToTable();
+        }
+    }
+
+    fab.addEventListener('click', () => {
+        setTabletMode(!document.body.classList.contains('ms-tablet-mode'));
+    });
+
+    let initialEnabled = true;
+    try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved === '0') initialEnabled = false;
+    } catch (e) {}
+    setTabletMode(initialEnabled);
+})();
