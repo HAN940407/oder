@@ -500,9 +500,9 @@
 
     renderPaxSummary(aggregateTwoDays(baseRecords));
 
-    // ================= 智慧自動排位演算法 v2.5 (時間配合＋CDEFAB/ABCDEF＋90分翻桌第二輪) =================
-    const SAME_WAVE_MIN = 15;   // 同輪併桌最大時差（分鐘）
-    const TURNOVER_MIN = 90;    // 翻桌間隔（分鐘，如 11:30→13:00、17:30→19:00）
+    // ================= 智慧自動排位演算法 v2.5.1 (時間配合＋CDEFAB/ABCDEF＋90分翻桌第二輪) =================
+    const SAME_WAVE_MIN = 30;   // 同輪併桌最大時差（30分鐘內可併桌）
+    const TURNOVER_MIN = 90;    // 鐵板桌翻桌間隔（1~1.5小時換甜點區，抓90分鐘翻桌）
     const TURN_CIRCLES = ['', '', '②', '③', '④'];
 
     function toMinutes(timeNum) {
