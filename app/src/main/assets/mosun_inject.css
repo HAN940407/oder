@@ -1,4 +1,4 @@
-/* 墨賞訂位後台 - 平板紙本訂位本樣式 v2.5.1 */
+/* 墨賞訂位後台 - 平板紙本訂位本樣式 v2.9 */
 :root {
     --bk-paper: #fdfcf8;
     --bk-bg: #ebe7de;
@@ -195,23 +195,41 @@ body.ms-tablet-mode #ms-tablet-header {
     color: #ffffff;
     font-size: 14px;
     font-weight: 700;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px 10px;
     box-shadow: 0 4px 12px rgba(194, 65, 12, 0.28);
-    cursor: pointer;
 }
 body.ms-tablet-mode #ms-new-order-banner.show {
     display: flex;
 }
+.ms-banner-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
 .ms-banner-cta {
-    padding: 4px 10px;
+    padding: 5px 11px;
     border-radius: 6px;
+    border: none;
     background: #ffffff;
     color: #c2410c;
     font-size: 13px;
     font-weight: 800;
+    cursor: pointer;
     white-space: nowrap;
+}
+.ms-banner-dismiss {
+    padding: 5px 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    background: transparent;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
 }
 
 /* 內容外距 */
@@ -450,11 +468,187 @@ body.ms-tablet-mode #ms-book-sheet {
     min-width: 38px;
     color: var(--bk-accent);
 }
+.ms-date-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 36px;
+    border-radius: 8px;
+    border: 1.5px solid var(--bk-line-strong);
+    background: #ffffff;
+    color: var(--bk-ink);
+    font-size: 16px;
+    font-weight: 800;
+    cursor: pointer;
+    margin: 0 4px;
+    -webkit-tap-highlight-color: transparent;
+}
+.ms-date-nav-btn:active { background: #e7e5e4; transform: scale(0.95); }
 .ms-date-controls {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     margin-left: 8px;
+}
+/* 免重整快搜框 */
+.ms-quick-search-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+.ms-quick-search-input {
+    width: 158px;
+    height: 32px;
+    padding: 0 26px 0 10px;
+    border: 1.5px solid #c7c0b4;
+    border-radius: 7px;
+    background: #ffffff;
+    color: #1c1917;
+    font-size: 13px;
+    font-weight: 600;
+}
+.ms-quick-search-input:focus {
+    outline: none;
+    border-color: var(--bk-accent);
+}
+.ms-quick-search-clear {
+    position: absolute;
+    right: 4px;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    border: none;
+    background: #e7e5e4;
+    color: #57534e;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    display: none;
+    align-items: center;
+    justify-content: center;
+}
+.ms-quick-search-clear.show { display: inline-flex; }
+
+/* 桌區 6 格快選彈窗 */
+#ms-zone-modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 9800;
+    background: rgba(28, 25, 23, 0.48);
+    backdrop-filter: blur(2px);
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+#ms-zone-modal-backdrop.open { display: flex; }
+.ms-zone-modal {
+    width: 100%;
+    max-width: 380px;
+    background: #fdfcf8;
+    border: 2px solid #292524;
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+}
+.ms-zone-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+.ms-zone-modal-title {
+    font-size: 16px;
+    font-weight: 800;
+    color: #1c1917;
+}
+.ms-zone-modal-sub {
+    font-size: 12px;
+    color: #57534e;
+    margin-top: 2px;
+}
+.ms-zone-modal-close {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: #e7e5e4;
+    color: #292524;
+    font-size: 16px;
+    font-weight: 800;
+    cursor: pointer;
+}
+.ms-zone-turn-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.ms-zone-turn-btn {
+    flex: 1;
+    height: 34px;
+    border-radius: 8px;
+    border: 1.5px solid #d6d3d1;
+    background: #ffffff;
+    color: #57534e;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.ms-zone-turn-btn.active {
+    background: #292524;
+    border-color: #292524;
+    color: #ffffff;
+}
+.ms-zone-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.ms-zone-opt {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 62px;
+    border-radius: 10px;
+    border: 2px solid #d6d3d1;
+    background: #ffffff;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.ms-zone-opt:active { transform: scale(0.96); }
+.ms-zone-opt.selected {
+    border-color: #c2410c;
+    background: #fff7ed;
+}
+.ms-zone-opt.over {
+    border-color: #fca5a5;
+    background: #fef2f2;
+}
+.ms-zone-opt-name {
+    font-size: 17px;
+    font-weight: 800;
+    color: #1c1917;
+}
+.ms-zone-opt-rem {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #15803d;
+    margin-top: 2px;
+}
+.ms-zone-opt.over .ms-zone-opt-rem { color: #b91c1c; }
+.ms-zone-clear-opt {
+    width: 100%;
+    height: 40px;
+    border-radius: 10px;
+    border: 1.5px solid #d6d3d1;
+    background: #f5f5f4;
+    color: #57534e;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
 }
 .ms-date-picker-select,
 .ms-date-picker-input {
@@ -603,6 +797,28 @@ body.ms-tablet-mode #ms-book-sheet {
     padding: 2px 8px;
     border-radius: 999px;
 }
+.ms-cake-summary-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1.5px solid #f472b6;
+    background: #fdf2f8;
+    color: #be185d;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+    -webkit-tap-highlight-color: transparent;
+}
+.ms-cake-summary-btn.active {
+    background: #be185d;
+    border-color: #be185d;
+    color: #ffffff;
+}
+.ms-cake-print-val { display: none; }
 
 /* ================= 各桌區 (A包/B包/C台/D台/E台/F台) 即時容量條 ================= */
 .ms-zone-bar {
@@ -666,20 +882,20 @@ table.ms-ledger-table thead th {
     position: static !important;
     background: #ede8dc !important;
     color: var(--bk-ink);
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 800;
     text-align: center;
-    padding: 9px 6px;
+    padding: 6px 4px;
     border: 1px solid var(--bk-line-strong);
     border-bottom: 2px solid var(--bk-line-strong);
-    letter-spacing: 0.04em;
+    letter-spacing: 0.03em;
 }
 table.ms-ledger-table td {
     border: 1px solid var(--bk-line);
-    padding: 8px 7px;
+    padding: 4px 6px;
     vertical-align: middle;
-    font-size: 15px;
-    line-height: 1.35;
+    font-size: 14px;
+    line-height: 1.22;
     color: var(--bk-ink);
     background: transparent;
 }
@@ -698,54 +914,54 @@ table.ms-ledger-table tr.ms-row-cancelled td {
     text-decoration: line-through;
 }
 
-.col-zone { width: 58px; text-align: center; }
-.col-time { width: 76px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
-.col-proc { width: 64px; text-align: center; }
-.col-name { width: 118px; font-weight: 700; }
-.col-pax  { width: 58px; text-align: center; font-weight: 800; font-size: 17px !important; }
-.col-phone { width: 148px; font-variant-numeric: tabular-nums; }
+.col-zone { width: 52px; text-align: center; }
+.col-time { width: 64px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
+.col-proc { width: 48px; text-align: center; }
+.col-name { width: 108px; font-weight: 700; }
+.col-pax  { width: 46px; text-align: center; font-weight: 800; font-size: 15px !important; }
+.col-phone { width: 122px; font-variant-numeric: tabular-nums; }
 .col-remark { width: auto; }
-.col-recorder { width: 92px; text-align: center; font-size: 12px !important; color: var(--bk-muted) !important; }
+.col-recorder { width: 76px; text-align: center; font-size: 11px !important; line-height: 1.15 !important; color: var(--bk-muted) !important; }
 
 .ms-zone-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 40px;
-    height: 36px;
+    min-width: 38px;
+    height: 28px;
     padding: 0 4px;
-    border-radius: 8px;
+    border-radius: 6px;
     border: 1.5px dashed #b8b0a2;
     background: transparent;
     color: #a8a29e;
-    font-size: 15px;
+    font-size: 13px;
     font-weight: 800;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 }
 .ms-zone-btn.has-zone {
-    border: 2px solid var(--bk-line-strong);
+    border: 1.5px solid var(--bk-line-strong);
     background: #fef9c3;
     color: #1c1917;
 }
 
 .ms-time-main {
     display: block;
-    font-size: 16px;
+    font-size: 14px;
     font-weight: 800;
     color: #111827;
 }
 .ms-time-sub {
     display: block;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
     color: var(--bk-accent);
-    margin-top: 2px;
+    margin-top: 1px;
 }
 .ms-time-cont {
     display: inline-block;
     width: 2px;
-    height: 22px;
+    height: 15px;
     background: #78716c;
     border-radius: 2px;
     opacity: 0.65;
@@ -755,8 +971,8 @@ table.ms-ledger-table tr.ms-row-cancelled td {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 38px;
-    height: 38px;
+    width: 30px;
+    height: 30px;
     border-radius: 999px;
     border: 2px solid #d6d3d1;
     background: #ffffff;
@@ -791,7 +1007,7 @@ table.ms-ledger-table tr.ms-row-cancelled td {
 .ms-name-link {
     color: #111827;
     text-decoration: none;
-    font-size: 16px;
+    font-size: 14.5px;
     font-weight: 700;
 }
 .ms-name-link:hover {
@@ -822,7 +1038,7 @@ table.ms-ledger-table tr.ms-row-cancelled td {
     color: var(--bk-blue);
     font-weight: 600;
     text-decoration: none;
-    font-size: 15px;
+    font-size: 13.5px;
     word-break: break-all;
 }
 .ms-sn-sub {
@@ -887,8 +1103,48 @@ table.ms-ledger-table tr.ms-row-cancelled td {
     color: #166534;
 }
 
+/* 店員本機手寫小註記 */
+.ms-remark-cell-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 24px;
+}
+.ms-staff-note-btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px dashed #c7c0b4;
+    background: transparent;
+    color: #a8a29e;
+    text-align: left;
+}
+.ms-staff-note-btn.has-note {
+    border: 1px solid #93c5fd;
+    background: #eff6ff;
+    color: #1e40af;
+}
+.ms-staff-note-input {
+    width: 100%;
+    min-width: 120px;
+    max-width: 260px;
+    height: 28px;
+    padding: 2px 8px;
+    border: 1.5px solid #2563eb;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #111827;
+    font-size: 13px;
+    font-weight: 600;
+}
+
 table.ms-ledger-table tr.ms-blank-row td {
-    height: 36px;
+    height: 26px;
     color: transparent;
 }
 
@@ -937,7 +1193,7 @@ body.ms-tablet-mode footer .mt-8 { margin-top: 10px !important; }
 /* ================= A4 紙本訂位本列印專用樣式 ================= */
 @page {
     size: A4 portrait;
-    margin: 10mm 10mm 10mm 14mm;
+    margin: 7mm 7mm 7mm 10mm;
 }
 
 @media print {
@@ -960,6 +1216,8 @@ body.ms-tablet-mode footer .mt-8 { margin-top: 10px !important; }
     body.ms-tablet-mode .ms-book-toolbar,
     body.ms-tablet-mode .ms-zone-bar,
     body.ms-tablet-mode .ms-date-controls,
+    body.ms-tablet-mode .ms-date-nav-btn,
+    body.ms-tablet-mode #ms-zone-modal-backdrop,
     body.ms-tablet-mode .ms-meal-tabs,
     body.ms-tablet-mode .ms-pagination-box,
     body.ms-tablet-mode .ms-type-dot,
@@ -986,23 +1244,35 @@ body.ms-tablet-mode footer .mt-8 { margin-top: 10px !important; }
     }
 
     .ms-book-topbar {
-        padding: 0 4px 10px !important;
+        padding: 0 2px 6px !important;
         justify-content: space-between !important;
     }
+    .ms-ledger-date-heading, .ms-meal-label {
+        font-size: 12pt !important;
+    }
     .ms-hand-val {
-        font-size: 22pt !important;
+        font-size: 17pt !important;
+        min-width: 30px !important;
         color: #000000 !important;
-        border-bottom: 1.5pt solid #000000 !important;
+        border-bottom: 1.2pt solid #000000 !important;
+        padding: 0 4px 1px !important;
     }
     .ms-hand-wd { color: #000000 !important; }
+    .ms-cake-print-val {
+        display: inline-block !important;
+        margin-left: 10px;
+        font-size: 12pt !important;
+        font-weight: 800 !important;
+        color: #000000 !important;
+    }
     .ms-meal-print-val {
         display: inline-block !important;
-        font-size: 22pt !important;
+        font-size: 17pt !important;
         font-weight: 800 !important;
-        min-width: 44px;
+        min-width: 34px;
         text-align: center;
-        border-bottom: 1.5pt solid #000000;
-        padding: 0 8px 2px;
+        border-bottom: 1.2pt solid #000000;
+        padding: 0 6px 1px;
         color: #000000 !important;
     }
 
@@ -1023,16 +1293,17 @@ body.ms-tablet-mode footer .mt-8 { margin-top: 10px !important; }
         background: #f3f3f3 !important;
         color: #000000 !important;
         border: 0.75pt solid #000000 !important;
-        border-bottom: 1.5pt solid #000000 !important;
-        font-size: 10.5pt !important;
-        padding: 6px 4px !important;
+        border-bottom: 1.2pt solid #000000 !important;
+        font-size: 9.5pt !important;
+        padding: 4px 3px !important;
     }
     table.ms-ledger-table td {
-        border: 0.75pt solid #333333 !important;
+        border: 0.6pt solid #333333 !important;
         color: #000000 !important;
         background: #ffffff !important;
-        padding: 5px 5px !important;
-        font-size: 11pt !important;
+        padding: 2.5px 4px !important;
+        font-size: 9.5pt !important;
+        line-height: 1.15 !important;
     }
     table.ms-ledger-table tr.ms-slot-start td {
         border-top: 1.5pt solid #000000 !important;
@@ -1064,18 +1335,18 @@ body.ms-tablet-mode footer .mt-8 { margin-top: 10px !important; }
     .ms-time-cont { background: #000000 !important; height: 18px !important; opacity: 1 !important; }
 
     .ms-proc-cell {
-        width: 24px !important;
-        height: 24px !important;
-        border: 1pt solid #000000 !important;
+        width: 18px !important;
+        height: 18px !important;
+        border: 0.8pt solid #000000 !important;
         background: #ffffff !important;
     }
     .ms-proc-cell:not(.is-checked) { border-color: transparent !important; }
-    .ms-proc-mark { font-size: 12pt !important; color: #000000 !important; }
+    .ms-proc-mark { font-size: 10pt !important; color: #000000 !important; }
 
     .ms-name-link, .ms-phone-link {
         color: #000000 !important;
         text-decoration: none !important;
-        font-size: 11pt !important;
+        font-size: 9.5pt !important;
     }
     .ms-pax-big {
         background: transparent !important;
@@ -1084,22 +1355,29 @@ body.ms-tablet-mode footer .mt-8 { margin-top: 10px !important; }
     }
     .ms-cake-badge {
         background: transparent !important;
-        border: 1pt solid #000000 !important;
+        border: 0.8pt solid #000000 !important;
         color: #000000 !important;
-        font-size: 10pt !important;
-        padding: 1px 4px !important;
+        font-size: 8.5pt !important;
+        padding: 0 3px !important;
     }
-    .ms-nocake-badge {
-        display: none !important;
-    }
+    .ms-nocake-badge { display: none !important; }
     .ms-remark-text, .ms-remark-meta, .ms-remark-pay {
         background: transparent !important;
         color: #000000 !important;
         padding: 0 !important;
-        font-size: 10.5pt !important;
+        font-size: 9pt !important;
         font-weight: 600 !important;
     }
+    .ms-staff-note-btn:not(.has-note) { display: none !important; }
+    .ms-staff-note-btn.has-note {
+        border: none !important;
+        background: transparent !important;
+        color: #000000 !important;
+        padding: 0 !important;
+        font-size: 9.5pt !important;
+        font-weight: 700 !important;
+    }
     table.ms-ledger-table tr.ms-blank-row td {
-        height: 28px !important;
+        height: 20px !important;
     }
 }

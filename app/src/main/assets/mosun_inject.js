@@ -8,10 +8,40 @@
     const ZONE_STORAGE_KEY = 'mosun_tablet_table_zones_v1';
     const WAKE_STORAGE_KEY = 'mosun_tablet_keep_awake';
     const AUTO_SEAT_KEY = 'mosun_tablet_auto_seat_enabled';
+    const STAFF_NOTE_KEY = 'mosun_tablet_staff_notes_v1';
+    const HIDE_CANCEL_KEY = 'mosun_tablet_hide_cancelled';
     let autoSeatEnabled = true;
+    let hideCancelled = true;
     try {
         if (localStorage.getItem(AUTO_SEAT_KEY) === '0') autoSeatEnabled = false;
+        if (localStorage.getItem(HIDE_CANCEL_KEY) === '0') hideCancelled = false;
     } catch (e) {}
+
+    function loadStaffNotes() {
+        try {
+            const m = JSON.parse(localStorage.getItem(STAFF_NOTE_KEY) || '{}') || {};
+            if (pruneOldEntries(m)) localStorage.setItem(STAFF_NOTE_KEY, JSON.stringify(m));
+            return m;
+        } catch (e) { return {}; }
+    }
+    function saveStaffNotes(map) {
+        try { localStorage.setItem(STAFF_NOTE_KEY, JSON.stringify(map)); }
+        catch (e) {}
+    }
+    function getStaffNoteText(id) {
+        const v = staffNoteMap[id];
+        if (!v) return '';
+        return typeof v === 'string' ? v : (v.text || '');
+    }
+    function setStaffNote(id, textVal, dateIso) {
+        if (textVal) {
+            staffNoteMap[id] = { text: textVal, d: dateIso || '', ts: Date.now() };
+        } else {
+            delete staffNoteMap[id];
+        }
+        saveStaffNotes(staffNoteMap);
+    }
+    const staffNoteMap = loadStaffNotes();
 
     // 桌區代碼與對應容量設定
     const ZONES = ['', 'A', 'B', 'C', 'D', 'E', 'F'];
@@ -52,6 +82,28 @@
         return createdIso < dateIso ? 'CAKE' : 'SAME_DAY';
     }
 
+    function parseExplicitCakeCount(str) {
+        if (!str) return 0;
+        const m1 = str.match(/(?:cake|蛋糕)\s*[xX×*]\s*(\d+)/i) || str.match(/(?:cake|蛋糕)\s*(\d+)/i);
+        if (m1) return parseInt(m1[1], 10) || 1;
+        const m2 = str.match(/(\d+)\s*(?:顆|個|份)\s*蛋糕/);
+        if (m2) return parseInt(m2[1], 10) || 1;
+        return 0;
+    }
+
+    function getCakeCount(rec) {
+        if (rec.isCancelled) return 0;
+        const note = getStaffNoteText(rec.id);
+        // 店員手寫註記明確寫 cake×N 或 蛋糕N 時以手寫為準
+        const noteCnt = parseExplicitCakeCount(note);
+        if (noteCnt > 0) return noteCnt;
+        // 否則符合「慶生＋前日訂位」每組固定給 1 顆（不論幾位壽星）
+        if (getCakeStatus(rec.remark, rec.dateIso, rec.createdAt) === 'CAKE') {
+            return 1;
+        }
+        return 0;
+    }
+
     function parseIsoParts(iso) {
         if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
         const [y, mo, d] = iso.split('-').map(Number);
@@ -85,9 +137,36 @@
         return `${parseInt(m[1], 10)}/${parseInt(m[2], 10)}`;
     }
 
+    const KEEP_DAYS = 14;
+
+    function getCutoffIso() {
+        const d = new Date();
+        d.setDate(d.getDate() - KEEP_DAYS);
+        return toIsoDate(d);
+    }
+
+    function pruneOldEntries(map) {
+        const cutoffIso = getCutoffIso();
+        const cutoffMs = Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000;
+        let changed = false;
+        Object.keys(map).forEach(k => {
+            const v = map[k];
+            if (!v) { delete map[k]; changed = true; return; }
+            // 若有記錄訂位日期 d（YYYY-MM-DD），只清掉「用餐日已過去超過 14 天」的紀錄，未來訂位永遠保留
+            if (typeof v === 'object') {
+                if (v.d && v.d < cutoffIso) { delete map[k]; changed = true; return; }
+                if (!v.d && v.ts && v.ts < cutoffMs) { delete map[k]; changed = true; return; }
+            }
+        });
+        return changed;
+    }
+
     function loadZones() {
-        try { return JSON.parse(localStorage.getItem(ZONE_STORAGE_KEY) || '{}') || {}; }
-        catch (e) { return {}; }
+        try {
+            const m = JSON.parse(localStorage.getItem(ZONE_STORAGE_KEY) || '{}') || {};
+            if (pruneOldEntries(m)) localStorage.setItem(ZONE_STORAGE_KEY, JSON.stringify(m));
+            return m;
+        } catch (e) { return {}; }
     }
     function saveZones(map) {
         try { localStorage.setItem(ZONE_STORAGE_KEY, JSON.stringify(map)); }
@@ -212,19 +291,58 @@
         if (origLogout) origLogout.click();
     });
 
-    // 新單提醒橫幅
+    // 新單提醒橫幅（支援非當日新訂位直接跳轉查看該日）
     const newOrderBanner = document.createElement('div');
     newOrderBanner.id = 'ms-new-order-banner';
-    newOrderBanner.innerHTML = `<span id="ms-new-order-text">🔔 發現新訂位</span><span class="ms-banner-cta">點此更新</span>`;
-    newOrderBanner.addEventListener('click', () => {
-        newOrderBanner.classList.remove('show');
-        rangeCache.clear();
-        if (selectedDate !== 'ALL') {
-            loadMergedDate(selectedDate, true);
-        } else {
-            window.location.reload();
+    let pendingNewOrders = [];
+
+    function renderNewOrderBanner() {
+        if (pendingNewOrders.length === 0) {
+            newOrderBanner.classList.remove('show');
+            return;
         }
-    });
+        const uniqueNewDates = Array.from(new Set(pendingNewOrders.map(x => x.dateIso).filter(Boolean))).sort();
+        let summaryHtml = '';
+        if (pendingNewOrders.length === 1) {
+            const o = pendingNewOrders[0];
+            const dateTag = o.dateIso === todayIso ? '今天' : (o.dateIso === tomorrowIso ? '明天' : formatDateWithWeekday(o.dateIso));
+            summaryHtml = `🔔 新訂位：${dateTag} ${o.timeLabel} · ${o.name || '新客'} ${o.pax}位`;
+        } else {
+            const dateLabels = uniqueNewDates.map(d => d === todayIso ? '今天' : (d === tomorrowIso ? '明天' : formatDateWithWeekday(d))).join('、');
+            summaryHtml = `🔔 發現 ${pendingNewOrders.length} 筆新未處理訂位（${dateLabels}）`;
+        }
+
+        const jumpBtnsHtml = uniqueNewDates.map(d => {
+            const lbl = d === todayIso ? '看今天' : (d === tomorrowIso ? '看明天' : `跳到 ${d.slice(5).replace('-', '/')}`);
+            return `<button type="button" class="ms-banner-cta" data-banner-date="${d}">${lbl} →</button>`;
+        }).join('');
+
+        newOrderBanner.innerHTML = `
+            <span>${summaryHtml}</span>
+            <span class="ms-banner-actions">
+                ${jumpBtnsHtml}
+                <button type="button" class="ms-banner-dismiss" id="ms-banner-close">✕</button>
+            </span>
+        `;
+        newOrderBanner.classList.add('show');
+
+        newOrderBanner.querySelectorAll('[data-banner-date]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const targetDate = btn.getAttribute('data-banner-date');
+                pendingNewOrders = pendingNewOrders.filter(o => o.dateIso !== targetDate);
+                renderNewOrderBanner();
+                rangeCache.clear();
+                selectedDate = targetDate;
+                selectedMeal = 'ALL';
+                seatHintText = '';
+                loadMergedDate(targetDate, true);
+            });
+        });
+        newOrderBanner.querySelector('#ms-banner-close').addEventListener('click', () => {
+            pendingNewOrders = [];
+            newOrderBanner.classList.remove('show');
+        });
+    }
 
     // 共用列解析器
     const checkboxHomeMap = new Map();
@@ -500,7 +618,7 @@
 
     renderPaxSummary(aggregateTwoDays(baseRecords));
 
-    // ================= 智慧自動排位演算法 v2.5.1 (時間配合＋CDEFAB/ABCDEF＋90分翻桌第二輪) =================
+    // ================= 智慧自動排位演算法 v2.9 (時間配合＋CDEFAB/ABCDEF＋90分翻桌第二輪) =================
     const SAME_WAVE_MIN = 30;   // 同輪併桌最大時差（30分鐘內可併桌）
     const TURNOVER_MIN = 90;    // 鐵板桌翻桌間隔（1~1.5小時換甜點區，抓90分鐘翻桌）
     const TURN_CIRCLES = ['', '', '②', '③', '④'];
@@ -679,7 +797,7 @@
                 }
 
                 if (chosenZone) {
-                    zoneMap[r.id] = { z: chosenZone, t: chosenTurn };
+                    zoneMap[r.id] = { z: chosenZone, t: chosenTurn, d: r.dateIso || '', ts: Date.now() };
                     assignedCount++;
                 }
             });
@@ -708,6 +826,107 @@
 
     let selectedMeal = 'ALL';
     let onlyUnproc = false;
+    let onlyCake = false;
+    let quickSearchQuery = '';
+
+    function shiftIsoDate(iso, deltaDays) {
+        const baseIso = (iso && iso !== 'ALL') ? iso : todayIso;
+        const p = parseIsoParts(baseIso);
+        if (!p) return todayIso;
+        const dt = new Date(p.y, p.mo - 1, p.d + deltaDays);
+        return toIsoDate(dt);
+    }
+
+    // 桌區 6 格快選彈窗（掛在 body，避免被表格 overflow 裁切）
+    const zoneModalBackdrop = document.createElement('div');
+    zoneModalBackdrop.id = 'ms-zone-modal-backdrop';
+    zoneModalBackdrop.addEventListener('click', (e) => {
+        if (e.target === zoneModalBackdrop) zoneModalBackdrop.classList.remove('open');
+    });
+    document.body.appendChild(zoneModalBackdrop);
+
+    function openZonePicker(rec, mealRecords) {
+        const curEntry = getZoneEntry(rec.id);
+        let pickedTurn = curEntry ? curEntry.t : 1;
+        const recMin = toMinutes(rec.timeNum);
+
+        function renderModal() {
+            // 計算各桌在同梯次（±30分鐘）或同輪次下已佔用的座位（扣除本筆自己）
+            const usedMap = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
+            mealRecords.forEach(other => {
+                if (other.id === rec.id || other.isCancelled) return;
+                const oe = getZoneEntry(other.id);
+                if (!oe || oe.t !== pickedTurn) return;
+                if (Math.abs(toMinutes(other.timeNum) - recMin) <= SAME_WAVE_MIN || pickedTurn > 1) {
+                    if (Object.prototype.hasOwnProperty.call(usedMap, oe.z)) {
+                        usedMap[oe.z] += other.pax;
+                    }
+                }
+            });
+
+            const gridHtml = ZONE_SPECS.map(spec => {
+                const used = usedMap[spec.code] || 0;
+                const remAfter = spec.cap - used - rec.pax;
+                const remNow = spec.cap - used;
+                const isSel = curEntry && curEntry.z === spec.code && curEntry.t === pickedTurn;
+                const isOver = remAfter < 0;
+                const remText = isOver ? `會超${Math.abs(remAfter)}位` : `剩 ${remNow} 位`;
+                return `
+                    <button type="button" class="ms-zone-opt ${isSel ? 'selected' : ''} ${isOver ? 'over' : ''}" data-pick-zone="${spec.code}">
+                        <span class="ms-zone-opt-name">${spec.label}</span>
+                        <span class="ms-zone-opt-rem">${remText}</span>
+                    </button>
+                `;
+            }).join('');
+
+            zoneModalBackdrop.innerHTML = `
+                <div class="ms-zone-modal">
+                    <div class="ms-zone-modal-head">
+                        <div>
+                            <div class="ms-zone-modal-title">選擇桌區</div>
+                            <div class="ms-zone-modal-sub">${rec.name || '未填姓名'} · ${rec.pax}位 · ${rec.timeLabel}</div>
+                        </div>
+                        <button type="button" class="ms-zone-modal-close" id="ms-zm-close">✕</button>
+                    </div>
+                    <div class="ms-zone-turn-row">
+                        <button type="button" class="ms-zone-turn-btn ${pickedTurn === 1 ? 'active' : ''}" data-turn="1">第 1 輪</button>
+                        <button type="button" class="ms-zone-turn-btn ${pickedTurn === 2 ? 'active' : ''}" data-turn="2">第 2 輪翻桌 ②</button>
+                        <button type="button" class="ms-zone-turn-btn ${pickedTurn === 3 ? 'active' : ''}" data-turn="3">第 3 輪 ③</button>
+                    </div>
+                    <div class="ms-zone-grid">${gridHtml}</div>
+                    <button type="button" class="ms-zone-clear-opt" id="ms-zm-clear">清除此筆排位</button>
+                </div>
+            `;
+
+            zoneModalBackdrop.querySelector('#ms-zm-close').addEventListener('click', () => {
+                zoneModalBackdrop.classList.remove('open');
+            });
+            zoneModalBackdrop.querySelectorAll('[data-turn]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    pickedTurn = parseInt(btn.getAttribute('data-turn'), 10) || 1;
+                    renderModal();
+                });
+            });
+            zoneModalBackdrop.querySelectorAll('[data-pick-zone]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const code = btn.getAttribute('data-pick-zone');
+                    zoneMap[rec.id] = { z: code, t: pickedTurn, d: rec.dateIso || '', ts: Date.now() };
+                    saveZones(zoneMap);
+                    zoneModalBackdrop.classList.remove('open');
+                    renderBookSheet();
+                });
+            });
+            zoneModalBackdrop.querySelector('#ms-zm-clear').addEventListener('click', () => {
+                delete zoneMap[rec.id];
+                saveZones(zoneMap);
+                zoneModalBackdrop.classList.remove('open');
+                renderBookSheet();
+            });
+        }
+
+        renderModal();
+        zoneModalBackdrop.classList.add('open');
+    }
     let activeRecords = baseRecords;
     let mergeStatusText = '';
     let seatHintText = '';
@@ -827,7 +1046,8 @@
     function renderBookSheet() {
         returnAllCheckboxesToTable();
 
-        const filtered = activeRecords.filter(r => {
+        const baseFiltered = activeRecords.filter(r => {
+            if (hideCancelled && r.isCancelled) return false;
             if (selectedDate !== 'ALL' && r.dateIso !== selectedDate) return false;
             if (selectedMeal === 'LUNCH' && !(r.timeNum >= 1130 && r.timeNum <= 1400)) return false;
             if (selectedMeal === 'DINNER' && !(r.timeNum >= 1730 && r.timeNum <= 2100)) return false;
@@ -835,6 +1055,8 @@
             if (onlyUnproc && checked) return false;
             return true;
         });
+        const totalCakes = baseFiltered.reduce((acc, r) => acc + getCakeCount(r), 0);
+        const filtered = onlyCake ? baseFiltered.filter(r => getCakeCount(r) > 0) : baseFiltered;
 
         // 登入／切換日期後若開啟自動切位，自動幫未排位訂位切位
         if (autoSeatEnabled && !isMerging && filtered.length > 0) {
@@ -884,7 +1106,9 @@
         bookSheet.innerHTML = `
             <div class="ms-book-topbar">
                 <div class="ms-ledger-date-heading">
+                    <button type="button" class="ms-date-nav-btn" id="ms-prev-day-btn" title="前一天">◀</button>
                     ${dateHeadingHtml}
+                    <button type="button" class="ms-date-nav-btn" id="ms-next-day-btn" title="後一天">▶</button>
                     <span class="ms-date-controls">
                         <select class="ms-date-picker-select" id="ms-date-select" aria-label="切換日期">
                             ${dateOptionsHtml}
@@ -895,6 +1119,7 @@
                 <div class="ms-meal-heading">
                     <span class="ms-meal-label">餐期：</span>
                     <span class="ms-meal-print-val">${mealPrintLabel}</span>
+                    ${totalCakes > 0 ? `<span class="ms-cake-print-val">🎂 蛋糕：${totalCakes} 顆</span>` : ''}
                     <div class="ms-meal-tabs" role="group">
                         <button type="button" class="ms-meal-btn ${selectedMeal === 'LUNCH' ? 'active' : ''}" data-meal="LUNCH">午</button>
                         <button type="button" class="ms-meal-btn ${selectedMeal === 'DINNER' ? 'active' : ''}" data-meal="DINNER">晚</button>
@@ -909,12 +1134,18 @@
                     <button type="button" class="ms-mini-btn ${selectedDate === tomorrowIso ? 'active' : ''}" data-jump="tomorrow">明天</button>
                     <button type="button" class="ms-mini-btn ${selectedDate === 'ALL' ? 'active' : ''}" data-jump="all">本頁全部</button>
                     <button type="button" class="ms-mini-btn ${onlyUnproc ? 'active' : ''}" id="ms-only-unproc-btn">只看未確認</button>
+                    <button type="button" class="ms-mini-btn ${hideCancelled ? 'active' : ''}" id="ms-hide-cancel-btn">${hideCancelled ? '已隱藏取消' : '顯示取消中'}</button>
                     <button type="button" class="${autoSeatEnabled ? 'ms-clear-seat-btn' : 'ms-auto-seat-btn'}" id="ms-toggle-seat-btn">${autoSeatEnabled ? '✕ 取消切位' : '🤖 自動切位'}</button>
                     <button type="button" class="ms-print-btn" id="ms-sheet-print-btn">🖨️ 列印 (A4)</button>
+                    <span class="ms-quick-search-wrap">
+                        <input type="text" class="ms-quick-search-input" id="ms-quick-search" placeholder="快搜姓名/電話後3碼" value="${quickSearchQuery.replace(/"/g, '&quot;')}">
+                        <button type="button" class="ms-quick-search-clear ${quickSearchQuery ? 'show' : ''}" id="ms-quick-search-clear" title="清除搜尋">✕</button>
+                    </span>
                 </div>
                 <div class="ms-book-tools-right">
                     ${seatHintText ? `<span class="ms-seat-hint">${seatHintText}</span>` : ''}
                     ${mergeStatusText ? `<span class="ms-merge-badge ${isMerging ? 'loading' : ''}">${mergeStatusText}</span>` : ''}
+                    <button type="button" class="ms-cake-summary-btn ${onlyCake ? 'active' : ''}" id="ms-cake-filter-btn" title="點擊只看需要蛋糕的訂位">🎂 蛋糕 ${totalCakes} 顆</button>
                     <span class="ms-book-stat-text">${totalGroups} 組 · 共 ${totalPax} 位</span>
                 </div>
             </div>
@@ -964,6 +1195,12 @@
 
             const checked = r.cb ? r.cb.checked : r.isChecked;
             const tr = document.createElement('tr');
+            tr.className = 'ms-booking-row';
+            const haystack = `${r.name} ${r.phoneText} ${r.emailText} ${r.remark} ${getStaffNoteText(r.id)} ${r.sn}`.toLowerCase();
+            tr.dataset.search = haystack;
+            if (quickSearchQuery && !haystack.includes(quickSearchQuery.toLowerCase())) {
+                tr.style.display = 'none';
+            }
             if (isSlotStart) tr.classList.add('ms-slot-start');
             if (!checked) tr.classList.add('ms-row-unproc');
             if (r.isCancelled) tr.classList.add('ms-row-cancelled');
@@ -981,8 +1218,9 @@
 
             const remarkParts = [];
             const cakeStatus = getCakeStatus(r.remark, r.dateIso, r.createdAt);
-            if (cakeStatus === 'CAKE') {
-                remarkParts.push(`<span class="ms-cake-badge">🎂 蛋糕</span>`);
+            const rowCakeCnt = getCakeCount(r);
+            if (rowCakeCnt > 0) {
+                remarkParts.push(`<span class="ms-cake-badge">🎂 蛋糕${rowCakeCnt > 1 ? '×' + rowCakeCnt : ''}</span>`);
             } else if (cakeStatus === 'SAME_DAY') {
                 remarkParts.push(`<span class="ms-nocake-badge">當日訂(無蛋糕)</span>`);
             }
@@ -1011,25 +1249,55 @@
                     <a class="ms-name-link" href="${r.snHref}">${r.name || '（未填）'}</a>${typeDot}
                 </td>
                 <td class="col-pax">${r.pax >= 6 ? `<span class="ms-pax-big">${r.pax}</span>` : r.pax}</td>
-                <td class="col-phone">
+                <td class="col-phone" title="${r.sn}">
                     ${contactHtml}
-                    <span class="ms-sn-sub">${r.sn}</span>
                 </td>
-                <td class="col-remark">${remarkParts.join(' ') || ''}</td>
+                <td class="col-remark">
+                    <div class="ms-remark-cell-wrap">
+                        ${remarkParts.join(' ')}
+                        <button type="button" class="ms-staff-note-btn ${getStaffNoteText(r.id) ? 'has-note' : ''}" data-note-id="${r.id}">${getStaffNoteText(r.id) ? getStaffNoteText(r.id).replace(/</g, '&lt;') : '＋註記'}</button>
+                    </div>
+                </td>
                 <td class="col-recorder">${recorderText || '—'}</td>
             `;
 
             const zoneBtn = tr.querySelector('.ms-zone-btn');
             zoneBtn.addEventListener('click', () => {
-                const idx = ZONES.indexOf(getZoneCode(r.id));
-                const next = ZONES[(idx + 1) % ZONES.length];
-                if (next) zoneMap[r.id] = { z: next, t: 1 };
-                else delete zoneMap[r.id];
-                saveZones(zoneMap);
-                zoneBtn.textContent = next ? formatZoneBadge(r.id) : '·';
-                zoneBtn.classList.toggle('has-zone', Boolean(next));
-                updateZoneBarOnly(filtered);
+                openZonePicker(r, filtered);
             });
+
+            // 點擊備註區本機手寫小註記（內嵌輸入框，Enter 或失焦自動存於平板）
+            const noteBtn = tr.querySelector('.ms-staff-note-btn');
+            if (noteBtn) {
+                noteBtn.addEventListener('click', () => {
+                    const wrap = noteBtn.parentElement;
+                    const inp = document.createElement('input');
+                    inp.type = 'text';
+                    inp.className = 'ms-staff-note-input';
+                    inp.placeholder = '例如：#4 $5000 餐券×2';
+                    inp.value = getStaffNoteText(r.id);
+                    wrap.replaceChild(inp, noteBtn);
+                    inp.focus();
+                    inp.select();
+
+                    let committed = false;
+                    const commitNote = () => {
+                        if (committed) return;
+                        committed = true;
+                        const val = inp.value.trim();
+                        setStaffNote(r.id, val, r.dateIso);
+                        renderBookSheet();
+                    };
+                    inp.addEventListener('blur', commitNote);
+                    inp.addEventListener('keydown', (ev) => {
+                        if (ev.key === 'Enter') { ev.preventDefault(); commitNote(); }
+                        else if (ev.key === 'Escape') {
+                            committed = true;
+                            if (inp.parentElement === wrap) wrap.replaceChild(noteBtn, inp);
+                        }
+                    });
+                });
+            }
 
             const cell = tr.querySelector('.ms-proc-cell');
             if (r.cb && isTabletActive()) {
@@ -1070,7 +1338,7 @@
             ledgerTbody.appendChild(tr);
         });
 
-        const blankNeed = Math.max(2, 12 - filtered.length);
+        const blankNeed = filtered.length >= 16 ? 2 : Math.max(2, 6 - filtered.length);
         if (filtered.length === 0) {
             const emptyTr = document.createElement('tr');
             emptyTr.innerHTML = `<td colspan="8" style="text-align:center;padding:24px 12px;color:#78716c;font-weight:600;">目前日期與餐期條件下沒有訂位資料</td>`;
@@ -1082,6 +1350,38 @@
             bTr.innerHTML = '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
             ledgerTbody.appendChild(bTr);
         }
+
+        bookSheet.querySelector('#ms-prev-day-btn').addEventListener('click', () => {
+            seatHintText = '';
+            selectedDate = shiftIsoDate(selectedDate, -1);
+            loadMergedDate(selectedDate);
+        });
+        bookSheet.querySelector('#ms-next-day-btn').addEventListener('click', () => {
+            seatHintText = '';
+            selectedDate = shiftIsoDate(selectedDate, 1);
+            loadMergedDate(selectedDate);
+        });
+
+        const qsInput = bookSheet.querySelector('#ms-quick-search');
+        const qsClear = bookSheet.querySelector('#ms-quick-search-clear');
+        const applyQuickSearch = () => {
+            quickSearchQuery = qsInput.value.trim();
+            qsClear.classList.toggle('show', Boolean(quickSearchQuery));
+            const q = quickSearchQuery.toLowerCase();
+            ledgerTbody.querySelectorAll('tr.ms-booking-row').forEach(rowEl => {
+                const hay = rowEl.dataset.search || '';
+                rowEl.style.display = (!q || hay.includes(q)) ? '' : 'none';
+            });
+            ledgerTbody.querySelectorAll('tr.ms-blank-row').forEach(rowEl => {
+                rowEl.style.display = q ? 'none' : '';
+            });
+        };
+        qsInput.addEventListener('input', applyQuickSearch);
+        qsClear.addEventListener('click', () => {
+            qsInput.value = '';
+            applyQuickSearch();
+            qsInput.focus();
+        });
 
         bookSheet.querySelector('#ms-date-select').addEventListener('change', (e) => {
             seatHintText = '';
@@ -1103,6 +1403,15 @@
         });
         bookSheet.querySelector('#ms-only-unproc-btn').addEventListener('click', () => {
             onlyUnproc = !onlyUnproc;
+            renderBookSheet();
+        });
+        bookSheet.querySelector('#ms-hide-cancel-btn').addEventListener('click', () => {
+            hideCancelled = !hideCancelled;
+            try { localStorage.setItem(HIDE_CANCEL_KEY, hideCancelled ? '1' : '0'); } catch (e) {}
+            renderBookSheet();
+        });
+        bookSheet.querySelector('#ms-cake-filter-btn').addEventListener('click', () => {
+            onlyCake = !onlyCake;
             renderBookSheet();
         });
         bookSheet.querySelector('#ms-toggle-seat-btn').addEventListener('click', () => {
@@ -1147,22 +1456,25 @@
             const doc = new DOMParser().parseFromString(htmlTxt, 'text/html');
             const latestRows = extractRecordsFromDoc(doc, false);
 
-            let newUnprocCount = 0;
+            let foundAny = false;
             latestRows.forEach(r => {
                 if (r.sn && !knownSnSet.has(r.sn)) {
                     knownSnSet.add(r.sn);
                     if (!r.isChecked && !r.isCancelled) {
-                        newUnprocCount += 1;
+                        pendingNewOrders.push({
+                            sn: r.sn,
+                            dateIso: r.dateIso,
+                            timeLabel: r.timeLabel,
+                            name: r.name,
+                            pax: r.pax
+                        });
+                        foundAny = true;
                     }
                 }
             });
 
-            if (newUnprocCount > 0) {
-                const txtEl = document.getElementById('ms-new-order-text');
-                if (txtEl) {
-                    txtEl.textContent = `🔔 發現 ${newUnprocCount} 筆新的未處理訂位`;
-                }
-                newOrderBanner.classList.add('show');
+            if (foundAny) {
+                renderNewOrderBanner();
             }
 
             const twoDay = await fetchAllPagesInRange(todayIso, tomorrowIso, true);
