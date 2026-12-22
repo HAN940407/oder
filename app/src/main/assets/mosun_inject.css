@@ -1384,3 +1384,24 @@ body.ms-tablet-mode footer .mt-8 { margin-top: 10px !important; }
         height: 20px !important;
     }
 }
+
+/* v3.4: 素食 / 嬰兒餐椅 / 推車 (>0) 官方警示紅徽章 */
+.ms-alert-meta {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #fdecef;
+    color: #d40023;
+    border: 1px solid #f2b4bf;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.ms-cake-src {
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.85;
+    margin-left: 2px;
+}

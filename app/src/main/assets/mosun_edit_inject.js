@@ -539,19 +539,31 @@
 
         const chairs = parseInt(getVal('Booking_chdTotal'), 10) || 0;
         if (chairs > 0) {
-            badges.push({ cls: 'me-badge-info', text: `🪑 餐椅 ${chairs}` });
+            badges.push({ cls: 'me-badge-warn', text: `🪑 嬰兒餐椅 ${chairs}` });
         }
 
         const strollers = parseInt(getVal('Booking_StrollerTotal'), 10) || 0;
         if (strollers > 0) {
-            badges.push({ cls: 'me-badge-info', text: `🛒 推車 ${strollers}` });
+            badges.push({ cls: 'me-badge-warn', text: `🛒 推車 ${strollers}` });
         }
 
         const vegCount = parseInt(getVal('Booking_EatNoBeef'), 10) || 0;
         if (vegCount > 0) {
             const vegType = getVal('Booking_VeganCate') || '素食';
-            badges.push({ cls: 'me-badge-veg', text: `🥬 素食 ${vegCount} (${vegType})` });
+            badges.push({ cls: 'me-badge-warn', text: `🥬 素食 ${vegCount} (${vegType})` });
         }
+
+        // 欄位本身：素食、嬰兒餐椅、推車只要 > 0 即標紅色
+        [
+            ['Booking_chdTotal', chairs > 0],
+            ['Booking_StrollerTotal', strollers > 0],
+            ['Booking_EatNoBeef', vegCount > 0],
+            ['Booking_VeganCate', vegCount > 0]
+        ].forEach(([fid, isOn]) => {
+            const el = document.getElementById(fid);
+            const wrap = el ? el.closest('.me-field') : null;
+            if (wrap) wrap.classList.toggle('is-alert', isOn);
+        });
 
         heroRefs.badges.innerHTML = '';
         badges.forEach(b => {

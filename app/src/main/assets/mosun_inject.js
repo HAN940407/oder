@@ -75,7 +75,117 @@
         return `${m[1]}-${pad2(parseInt(m[2], 10))}-${pad2(parseInt(m[3], 10))}`;
     }
 
-    function getCakeStatus(remark, dateIso, createdAt) {
+    const DETAIL_CACHE_KEY = 'mosun_tablet_detail_cache_v1';
+    const detailCache = (function () {
+        try {
+            const m = JSON.parse(localStorage.getItem(DETAIL_CACHE_KEY) || '{}') || {};
+            if (pruneOldEntries(m)) localStorage.setItem(DETAIL_CACHE_KEY, JSON.stringify(m));
+            return m;
+        } catch (e) { return {}; }
+    })();
+    function saveDetailCache() {
+        try { localStorage.setItem(DETAIL_CACHE_KEY, JSON.stringify(detailCache)); } catch (e) {}
+    }
+    const detailInFlight = new Set();
+    let detailSyncTimer = null;
+    let detailSyncingCount = 0;
+
+    function getDetailInfo(rec) {
+        if (!rec || !rec.id) return null;
+        const c = detailCache[rec.id];
+        if (!c) return null;
+        if (rec.updatedAt && c.u && c.u !== rec.updatedAt) return null;
+        return c;
+    }
+
+    function scheduleDetailSync(recs) {
+        if (!IS_LIVE_SITE || !Array.isArray(recs)) return;
+        const need = recs.filter(r => {
+            if (!r || r.isCancelled || !r.snHref || r.snHref === '#') return false;
+            if (detailInFlight.has(r.id)) return false;
+            return !getDetailInfo(r);
+        });
+        if (need.length === 0) return;
+
+        need.forEach(r => detailInFlight.add(r.id));
+        detailSyncingCount += need.length;
+
+        const queue = need.slice();
+        let changed = false;
+
+        async function fetchOne(r) {
+            try {
+                const res = await fetch(r.snHref, { credentials: 'include' });
+                if (!res.ok) return;
+                const html = await res.text();
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const mealEl = doc.getElementById('Booking_MealReason');
+                const vegEl = doc.getElementById('Booking_EatNoBeef');
+                const vegTypeEl = doc.getElementById('Booking_VeganCate');
+                const chairEl = doc.getElementById('Booking_chdTotal');
+                const strollerEl = doc.getElementById('Booking_StrollerTotal');
+                const noteEl = doc.getElementById('Booking_Note');
+
+                detailCache[r.id] = {
+                    d: r.dateIso || '',
+                    u: r.updatedAt || '',
+                    ts: Date.now(),
+                    mealReason: mealEl ? (mealEl.value || '').trim() : '',
+                    vegCount: vegEl ? (parseInt(vegEl.value, 10) || 0) : 0,
+                    vegType: vegTypeEl ? (vegTypeEl.value || '').trim() : '',
+                    chairCount: chairEl ? (parseInt(chairEl.value, 10) || 0) : 0,
+                    strollerCount: strollerEl ? (parseInt(strollerEl.value, 10) || 0) : 0,
+                    note: noteEl ? (noteEl.value || '').trim() : ''
+                };
+                changed = true;
+            } catch (e) {
+            } finally {
+                detailInFlight.delete(r.id);
+                detailSyncingCount = Math.max(0, detailSyncingCount - 1);
+            }
+        }
+
+        const workers = [];
+        const concurrency = Math.min(4, queue.length);
+        for (let i = 0; i < concurrency; i++) {
+            workers.push((async () => {
+                while (queue.length > 0) {
+                    const item = queue.shift();
+                    if (item) await fetchOne(item);
+                }
+            })());
+        }
+
+        Promise.all(workers).then(() => {
+            if (changed) saveDetailCache();
+            clearTimeout(detailSyncTimer);
+            detailSyncTimer = setTimeout(() => {
+                if (typeof renderBookSheet === 'function') renderBookSheet();
+            }, 60);
+        });
+    }
+
+    function getCakeMatch(rec) {
+        const remark = rec.remark || '';
+        const detail = getDetailInfo(rec);
+        const mealReason = detail ? (detail.mealReason || '') : '';
+        const detailNote = detail ? (detail.note || '') : '';
+        const hasInRemark = /(壽星|慶生|生日)/.test(remark);
+        const hasInNote = /(壽星|慶生|生日)/.test(detailNote);
+        const hasInReason = /(壽星|慶生|生日)/.test(mealReason);
+        if (!hasInRemark && !hasInNote && !hasInReason) {
+            return { status: 'NONE', fromReasonOnly: false };
+        }
+        const createdIso = extractCreatedDateIso(rec.createdAt);
+        if (!createdIso || !rec.dateIso) return { status: 'NONE', fromReasonOnly: false };
+        return {
+            status: createdIso < rec.dateIso ? 'CAKE' : 'SAME_DAY',
+            fromReasonOnly: hasInReason && !hasInRemark && !hasInNote
+        };
+    }
+
+    function getCakeStatus(remark, dateIso, createdAt, rec) {
+        if (rec) return getCakeMatch(rec).status;
         if (!remark || !/(壽星|慶生|生日)/.test(remark)) return 'NONE';
         const createdIso = extractCreatedDateIso(createdAt);
         if (!createdIso || !dateIso) return 'NONE';
@@ -98,7 +208,7 @@
         const noteCnt = parseExplicitCakeCount(note);
         if (noteCnt > 0) return noteCnt;
         // 否則符合「慶生＋前日訂位」每組固定給 1 顆（不論幾位壽星）
-        if (getCakeStatus(rec.remark, rec.dateIso, rec.createdAt) === 'CAKE') {
+        if (getCakeStatus(rec.remark, rec.dateIso, rec.createdAt, rec) === 'CAKE') {
             return 1;
         }
         return 0;
@@ -1055,6 +1165,7 @@
             if (onlyUnproc && checked) return false;
             return true;
         });
+        scheduleDetailSync(baseFiltered);
         const totalCakes = baseFiltered.reduce((acc, r) => acc + getCakeCount(r), 0);
         const filtered = onlyCake ? baseFiltered.filter(r => getCakeCount(r) > 0) : baseFiltered;
 
@@ -1145,7 +1256,7 @@
                 <div class="ms-book-tools-right">
                     ${seatHintText ? `<span class="ms-seat-hint">${seatHintText}</span>` : ''}
                     ${mergeStatusText ? `<span class="ms-merge-badge ${isMerging ? 'loading' : ''}">${mergeStatusText}</span>` : ''}
-                    <button type="button" class="ms-cake-summary-btn ${onlyCake ? 'active' : ''}" id="ms-cake-filter-btn" title="點擊只看需要蛋糕的訂位">🎂 蛋糕 ${totalCakes} 顆</button>
+                    <button type="button" class="ms-cake-summary-btn ${onlyCake ? 'active' : ''}" id="ms-cake-filter-btn" title="點擊只看需要蛋糕的訂位">🎂 蛋糕 ${totalCakes} 顆${detailSyncingCount > 0 ? ' · 同步中' : ''}</button>
                     <span class="ms-book-stat-text">${totalGroups} 組 · 共 ${totalPax} 位</span>
                 </div>
             </div>
@@ -1217,14 +1328,23 @@
                 : (r.emailText ? `<a class="ms-phone-link" href="${r.emailHref}">${r.emailText}</a>` : '—');
 
             const remarkParts = [];
-            const cakeStatus = getCakeStatus(r.remark, r.dateIso, r.createdAt);
+            const detail = getDetailInfo(r);
+            const cakeMatch = getCakeMatch(r);
+            const cakeStatus = cakeMatch.status;
             const rowCakeCnt = getCakeCount(r);
             if (rowCakeCnt > 0) {
-                remarkParts.push(`<span class="ms-cake-badge">🎂 蛋糕${rowCakeCnt > 1 ? '×' + rowCakeCnt : ''}</span>`);
+                const srcTag = cakeMatch.fromReasonOnly ? '<span class="ms-cake-src">(慶生目的)</span>' : '';
+                remarkParts.push(`<span class="ms-cake-badge">🎂 蛋糕${rowCakeCnt > 1 ? '×' + rowCakeCnt : ''}${srcTag}</span>`);
             } else if (cakeStatus === 'SAME_DAY') {
                 remarkParts.push(`<span class="ms-nocake-badge">當日訂(無蛋糕)</span>`);
             }
-            if (r.stroller > 0) remarkParts.push(`<span class="ms-remark-meta">推車×${r.stroller}</span>`);
+            const vegCnt = detail ? (detail.vegCount || 0) : 0;
+            const vegType = detail && detail.vegType ? `(${detail.vegType})` : '';
+            const chairCnt = detail ? (detail.chairCount || 0) : 0;
+            const strollerCnt = Math.max(r.stroller || 0, detail ? (detail.strollerCount || 0) : 0);
+            if (vegCnt > 0) remarkParts.push(`<span class="ms-alert-meta">素食×${vegCnt}${vegType}</span>`);
+            if (chairCnt > 0) remarkParts.push(`<span class="ms-alert-meta">嬰兒椅×${chairCnt}</span>`);
+            if (strollerCnt > 0) remarkParts.push(`<span class="ms-alert-meta">推車×${strollerCnt}</span>`);
             if (r.amount) remarkParts.push(`<span class="ms-remark-pay">$${r.amount}</span>`);
             if (r.isCancelled) remarkParts.push(`<span class="ms-remark-meta" style="background:#fdecef;color:#d40023;">已取消</span>`);
             if (r.remark) remarkParts.push(`<span class="ms-remark-text">${r.remark}</span>`);

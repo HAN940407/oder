@@ -622,3 +622,16 @@ body.ms-edit-mode #ms-edit-shell textarea[readonly] {
 .me-modal-btn-confirm:active {
     transform: scale(0.97);
 }
+
+/* ================= 特殊人數 (>0) 紅色警示 ================= */
+.me-field.is-alert .me-field-label {
+    color: var(--me-red) !important;
+    font-weight: 800 !important;
+}
+body.ms-edit-mode #ms-edit-shell .me-field.is-alert input,
+body.ms-edit-mode #ms-edit-shell .me-field.is-alert select {
+    border-color: var(--me-red) !important;
+    background-color: var(--me-red-soft) !important;
+    color: var(--me-red) !important;
+    font-weight: 800 !important;
+}
