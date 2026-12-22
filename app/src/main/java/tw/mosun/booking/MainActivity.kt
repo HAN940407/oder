@@ -47,7 +47,8 @@ class MainActivity : AppCompatActivity() {
         settings.databaseEnabled = true
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        settings.builtInZoomControls = false
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
         settings.displayZoomControls = false
         settings.javaScriptCanOpenWindowsAutomatically = true
 
@@ -69,8 +70,13 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
                 CookieManager.getInstance().flush()
-                if (url != null && url.contains("Booking_list.php", ignoreCase = true)) {
-                    injectBookingBookUi(view)
+                enablePinchZoom(view)
+                if (url != null) {
+                    if (url.contains("Booking_list.php", ignoreCase = true)) {
+                        injectBookingBookUi(view)
+                    } else if (url.contains("Booking_edit.php", ignoreCase = true)) {
+                        injectBookingEditUi(view)
+                    }
                 }
             }
 
@@ -86,12 +92,12 @@ class MainActivity : AppCompatActivity() {
                         <!DOCTYPE html>
                         <html lang="zh-TW">
                         <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
-                        <body style="font-family:sans-serif;background:#ebe7de;color:#1c1917;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
-                          <div style="background:#fdfcf8;border:1px solid #cfc8bc;border-radius:16px;padding:28px;text-align:center;max-width:340px;">
+                        <body style="font-family:sans-serif;background:#f4f4f3;color:#191919;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+                          <div style="background:#ffffff;border:1px solid #dbdbdb;border-radius:16px;padding:28px;text-align:center;max-width:340px;">
                             <div style="font-size:36px;margin-bottom:8px;">📶</div>
                             <h2 style="margin:0 0 8px;font-size:18px;">網路連線暫時中斷</h2>
                             <p style="margin:0 0 18px;font-size:14px;color:#57534e;">請確認平板 Wi-Fi 後點下方按鈕重新載入</p>
-                            <button onclick="location.href='$failUrl'" style="background:#c2410c;color:#fff;border:none;border-radius:10px;padding:12px 24px;font-size:15px;font-weight:700;">重新連線</button>
+                            <button onclick="location.href='$failUrl'" style="background:#988344;color:#fff;border:none;border-radius:10px;padding:12px 24px;font-size:15px;font-weight:700;">重新連線</button>
                           </div>
                         </body>
                         </html>
@@ -145,6 +151,24 @@ class MainActivity : AppCompatActivity() {
         webView.saveState(outState)
     }
 
+    private fun enablePinchZoom(view: WebView) {
+        val js = """
+            (function() {
+                var content = 'width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes';
+                var meta = document.querySelector('meta[name="viewport"]');
+                if (meta) {
+                    meta.setAttribute('content', content);
+                } else if (document.head) {
+                    meta = document.createElement('meta');
+                    meta.name = 'viewport';
+                    meta.content = content;
+                    document.head.appendChild(meta);
+                }
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(js, null)
+    }
+
     private fun injectBookingBookUi(view: WebView) {
         try {
             val css = assets.open("mosun_inject.css").bufferedReader().use { it.readText() }
@@ -157,6 +181,31 @@ class MainActivity : AppCompatActivity() {
                     if (!document.getElementById('ms-tablet-style')) {
                         var s = document.createElement('style');
                         s.id = 'ms-tablet-style';
+                        s.textContent = $cssJson;
+                        document.head.appendChild(s);
+                    }
+                    $js
+                })();
+            """.trimIndent()
+
+            view.evaluateJavascript(bootstrap, null)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    private fun injectBookingEditUi(view: WebView) {
+        try {
+            val css = assets.open("mosun_edit_inject.css").bufferedReader().use { it.readText() }
+            val js = assets.open("mosun_edit_inject.js").bufferedReader().use { it.readText() }
+            val cssJson = JSONObject.quote(css)
+
+            val bootstrap = """
+                (function() {
+                    if (document.getElementById('ms-edit-fab')) return;
+                    if (!document.getElementById('ms-edit-style')) {
+                        var s = document.createElement('style');
+                        s.id = 'ms-edit-style';
                         s.textContent = $cssJson;
                         document.head.appendChild(s);
                     }

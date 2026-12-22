@@ -562,7 +562,7 @@
 
     function renderBreakdownHtml(slotsObj) {
         const entries = Object.entries(slotsObj).sort((a, b) => a[1].num - b[1].num);
-        if (entries.length === 0) return '<span style="font-size:13px;color:#78716c;">此時段尚無訂位</span>';
+        if (entries.length === 0) return '<span style="font-size:13px;color:#706a60;">此時段尚無訂位</span>';
         return entries.map(([tLabel, info]) => `
             <span class="ms-wave-pill">
                 <span class="ms-wave-time">${tLabel}</span>
@@ -1226,7 +1226,7 @@
             }
             if (r.stroller > 0) remarkParts.push(`<span class="ms-remark-meta">推車×${r.stroller}</span>`);
             if (r.amount) remarkParts.push(`<span class="ms-remark-pay">$${r.amount}</span>`);
-            if (r.isCancelled) remarkParts.push(`<span class="ms-remark-meta" style="background:#fee2e2;color:#b91c1c;">已取消</span>`);
+            if (r.isCancelled) remarkParts.push(`<span class="ms-remark-meta" style="background:#fdecef;color:#d40023;">已取消</span>`);
             if (r.remark) remarkParts.push(`<span class="ms-remark-text">${r.remark}</span>`);
 
             const shortDate = formatShortMonthDay(r.createdAt);
@@ -1341,7 +1341,7 @@
         const blankNeed = filtered.length >= 16 ? 2 : Math.max(2, 6 - filtered.length);
         if (filtered.length === 0) {
             const emptyTr = document.createElement('tr');
-            emptyTr.innerHTML = `<td colspan="8" style="text-align:center;padding:24px 12px;color:#78716c;font-weight:600;">目前日期與餐期條件下沒有訂位資料</td>`;
+            emptyTr.innerHTML = `<td colspan="8" style="text-align:center;padding:24px 12px;color:#706a60;font-weight:600;">目前日期與餐期條件下沒有訂位資料</td>`;
             ledgerTbody.appendChild(emptyTr);
         }
         for (let i = 0; i < blankNeed; i++) {

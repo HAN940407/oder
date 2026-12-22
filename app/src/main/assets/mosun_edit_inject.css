@@ -1,0 +1,624 @@
+/* 墨賞訂位後台 - 訂位資訊單頁精簡模式 v3.0 */
+:root {
+    --me-paper: #ffffff;
+    --me-bg: #f4f4f3;
+    --me-ink: #191919;
+    --me-muted: #706a60;
+    --me-line: #dbdbdb;
+    --me-line-strong: #988344;
+    --me-accent: #988344;
+    --me-accent-dark: #635222;
+    --me-accent-light: #bdaf80;
+    --me-accent-soft: #f7f3e8;
+    --me-green: #245b3e;
+    --me-green-soft: #eaf4ee;
+    --me-blue: #283d86;
+    --me-blue-soft: #eef1f8;
+    --me-amber-bg: #f7f2e3;
+    --me-amber-ink: #635222;
+    --me-amber-line: #988344;
+    --me-red: #d40023;
+    --me-red-soft: #fdecef;
+}
+
+/* 右下角切換按鈕 */
+#ms-edit-fab {
+    position: fixed;
+    right: 16px;
+    bottom: 14px;
+    z-index: 9999;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 15px;
+    border-radius: 999px;
+    border: 1px solid rgba(28, 25, 23, 0.18);
+    background: #191919;
+    border: 1px solid #bdaf80;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+#ms-edit-fab:active { transform: scale(0.97); }
+
+/* 非精簡模式時隱藏精簡外殼 */
+#ms-edit-shell {
+    display: none;
+}
+
+/* ================= 精簡模式啟動時 ================= */
+body.ms-edit-mode {
+    background-color: var(--me-bg) !important;
+    color: var(--me-ink) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif !important;
+    -webkit-font-smoothing: antialiased;
+}
+
+body.ms-edit-mode #myForm > .flex.min-h-screen {
+    display: none !important;
+}
+
+body.ms-edit-mode #ms-edit-shell {
+    display: block;
+    min-height: 100vh;
+    padding-bottom: 64px;
+}
+
+/* 頂部深色工具列 */
+.me-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 500;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 16px;
+    background: #191919;
+    border-bottom: 2px solid #988344;
+    color: #fafaf9;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+
+.me-topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.me-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.me-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 8px 14px;
+    border-radius: 9px;
+    border: none;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1.1;
+    white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+}
+.me-btn:active { transform: scale(0.97); }
+
+.me-btn-back {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fafaf9;
+}
+.me-btn-save {
+    background: var(--me-accent);
+    color: #ffffff;
+    padding: 9px 18px;
+}
+.me-btn-cancel {
+    background: rgba(212, 0, 35, 0.22);
+    color: #ffd6dc;
+    border: 1px solid rgba(212, 0, 35, 0.55);
+}
+.me-btn-credit {
+    background: #283d86;
+    color: #ffffff;
+}
+.me-btn-note {
+    background: var(--me-accent);
+    color: #ffffff;
+    padding: 5px 12px;
+    font-size: 12px;
+    border-radius: 7px;
+}
+
+.me-sn {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    color: #f5f5f4;
+}
+
+.me-store-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #bdaf80;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+/* 主內容容器 */
+.me-container {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 12px 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* ================= 一眼總覽英雄卡 ================= */
+.me-hero {
+    background: var(--me-paper);
+    border: 1.5px solid var(--me-line-strong);
+    border-radius: 14px;
+    padding: 12px 16px;
+    box-shadow: 0 2px 8px rgba(28, 25, 23, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.me-hero-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.me-hero-guest {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 220px;
+}
+
+.me-guest-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.me-guest-name {
+    font-size: 24px;
+    font-weight: 800;
+    color: var(--me-ink);
+    line-height: 1.15;
+}
+
+.me-guest-phone {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--me-blue);
+    background: var(--me-blue-soft);
+    padding: 2px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    user-select: all;
+}
+
+.me-badges {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.me-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.25;
+}
+.me-badge-cake {
+    background: var(--me-amber-bg);
+    color: var(--me-amber-ink);
+    border: 1px solid #bdaf80;
+}
+.me-badge-info {
+    background: #f4f2ec;
+    color: #3a3a3a;
+    border: 1px solid var(--me-line);
+}
+.me-badge-veg {
+    background: var(--me-green-soft);
+    color: var(--me-green);
+    border: 1px solid #86efac;
+}
+.me-badge-warn {
+    background: var(--me-red-soft);
+    color: var(--me-red);
+    border: 1px solid #fca5a5;
+}
+
+/* 右側關鍵數字卡：日期時段 / 人數 / 付款 */
+.me-hero-stats {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.me-stat-box {
+    background: #faf8f2;
+    border: 1px solid var(--me-line);
+    border-radius: 10px;
+    padding: 7px 13px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 92px;
+}
+
+.me-stat-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--me-muted);
+    letter-spacing: 0.4px;
+}
+
+.me-stat-val {
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--me-ink);
+    line-height: 1.25;
+    white-space: nowrap;
+}
+
+.me-stat-box.is-pax {
+    background: var(--me-accent-soft);
+    border-color: #bdaf80;
+    text-align: center;
+    min-width: 78px;
+}
+.me-stat-box.is-pax .me-stat-val {
+    color: var(--me-accent);
+    font-size: 20px;
+}
+
+.me-stat-box.is-pay-ok {
+    background: var(--me-green-soft);
+    border-color: #b7d7c5;
+}
+.me-stat-box.is-pay-ok .me-stat-val {
+    color: var(--me-green);
+}
+
+.me-stat-box.is-pay-wait {
+    background: var(--me-amber-bg);
+    border-color: #bdaf80;
+}
+.me-stat-box.is-pay-wait .me-stat-val {
+    color: var(--me-amber-ink);
+}
+
+.me-stat-box.is-pay-bad {
+    background: var(--me-red-soft);
+    border-color: #f2b4bf;
+}
+.me-stat-box.is-pay-bad .me-stat-val {
+    color: var(--me-red);
+}
+
+/* 客戶備註高亮條（內嵌於英雄卡下方，有字才顯示） */
+.me-hero-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    background: var(--me-amber-bg);
+    border-left: 4px solid var(--me-amber-line);
+    color: #635222;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.4;
+}
+.me-hero-note-tag {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 800;
+    background: rgba(152, 131, 68, 0.16);
+    padding: 2px 7px;
+    border-radius: 6px;
+}
+
+/* ================= 雙欄緊湊編輯區 ================= */
+.me-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.me-card {
+    background: var(--me-paper);
+    border: 1px solid var(--me-line);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(28, 25, 23, 0.05);
+}
+
+.me-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 13px;
+    background: #f4f2ec;
+    border-bottom: 1px solid var(--me-line);
+}
+
+.me-card-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #3a3a3a;
+    letter-spacing: 0.4px;
+}
+
+.me-card-body {
+    padding: 10px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.me-row-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.me-row-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.me-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.me-field-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--me-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 統一樣式給被移入的原生 input / select / textarea */
+body.ms-edit-mode #ms-edit-shell input[type="text"],
+body.ms-edit-mode #ms-edit-shell input[type="date"],
+body.ms-edit-mode #ms-edit-shell select {
+    width: 100% !important;
+    height: 38px !important;
+    padding: 4px 10px !important;
+    border: 1px solid #dbdbdb !important;
+    border-radius: 8px !important;
+    background-color: #ffffff !important;
+    color: var(--me-ink) !important;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    box-sizing: border-box !important;
+    line-height: 1.2 !important;
+}
+
+body.ms-edit-mode #ms-edit-shell input:disabled,
+body.ms-edit-mode #ms-edit-shell select:disabled,
+body.ms-edit-mode #ms-edit-shell input[readonly] {
+    background-color: #f3f1ec !important;
+    color: #57534e !important;
+    border-color: #ddd6ca !important;
+}
+
+body.ms-edit-mode #ms-edit-shell textarea {
+    width: 100% !important;
+    height: 76px !important;
+    min-height: 76px !important;
+    padding: 8px 10px !important;
+    border: 1px solid #dbdbdb !important;
+    border-radius: 8px !important;
+    background-color: #ffffff !important;
+    color: var(--me-ink) !important;
+    font-size: 14px !important;
+    line-height: 1.45 !important;
+    resize: vertical !important;
+    box-sizing: border-box !important;
+}
+
+body.ms-edit-mode #ms-edit-shell textarea[readonly] {
+    background-color: #faf7f0 !important;
+    color: #44403c !important;
+}
+
+/* 唯讀付款小條 */
+.me-readonly-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: #faf8f2;
+    border: 1px dashed var(--me-line);
+    font-size: 13px;
+    color: #55524c;
+}
+.me-readonly-strip b {
+    color: var(--me-ink);
+    font-weight: 700;
+}
+
+/* Toast 輕提示 */
+#ms-edit-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%) translateY(20px);
+    z-index: 10000;
+    background: #191919;
+    border: 1px solid #bdaf80;
+    color: #ffffff;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+}
+#ms-edit-toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+
+/* 窄螢幕 / 直立手機自適應 */
+@media (max-width: 720px) {
+    .me-grid-2 {
+        grid-template-columns: 1fr;
+    }
+    .me-hero-stats {
+        width: 100%;
+    }
+    .me-stat-box {
+        flex: 1 1 0;
+    }
+    .me-topbar {
+        padding: 8px 10px;
+    }
+    .me-btn-save, .me-btn-cancel, .me-btn-back {
+        padding: 7px 10px;
+        font-size: 13px;
+    }
+}
+
+/* ================= 取消訂單確認跳窗 ================= */
+.me-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 10050;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(28, 25, 23, 0.52);
+    backdrop-filter: blur(2px);
+}
+.me-modal-backdrop.show {
+    display: flex;
+}
+.me-modal {
+    width: 100%;
+    max-width: 390px;
+    background: var(--me-paper);
+    border: 1.5px solid var(--me-line-strong);
+    border-radius: 16px;
+    padding: 20px 20px 18px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.28);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    text-align: center;
+}
+.me-modal-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto;
+    border-radius: 999px;
+    background: var(--me-red-soft);
+    color: var(--me-red);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    font-weight: 800;
+}
+.me-modal-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 800;
+    color: var(--me-ink);
+}
+.me-modal-desc {
+    margin: 0;
+    font-size: 14px;
+    color: var(--me-muted);
+    line-height: 1.45;
+}
+.me-modal-summary {
+    background: #faf8f2;
+    border: 1px solid var(--me-line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--me-ink);
+    line-height: 1.55;
+    text-align: left;
+}
+.me-modal-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 2px;
+}
+.me-modal-btn-keep {
+    padding: 11px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--me-line);
+    background: #f3f1ec;
+    color: var(--me-ink);
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.me-modal-btn-confirm {
+    padding: 11px 12px;
+    border-radius: 10px;
+    border: none;
+    background: var(--me-red);
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 800;
+    cursor: pointer;
+}
+.me-modal-btn-keep:active,
+.me-modal-btn-confirm:active {
+    transform: scale(0.97);
+}
