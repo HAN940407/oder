@@ -1405,3 +1405,499 @@ body.ms-tablet-mode footer .mt-8 { margin-top: 10px !important; }
     opacity: 0.85;
     margin-left: 2px;
 }
+
+/* ================= v3.5 強大功能樣式 ================= */
+.ms-copy-summary-btn,
+.ms-sound-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 11px;
+    border-radius: 8px;
+    border: 1px solid #988344;
+    background: #f7f3e8;
+    color: #635222;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.ms-copy-summary-btn:active,
+.ms-sound-toggle-btn:active {
+    transform: scale(0.97);
+}
+.ms-sound-toggle-btn.is-muted {
+    background: #f4f4f3;
+    border-color: #dbdbdb;
+    color: #706a60;
+}
+
+/* 特殊需求快篩列 */
+.ms-quick-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: #faf8f2;
+    border-bottom: 1px solid #dbdbdb;
+}
+.ms-qf-label {
+    font-size: 12px;
+    font-weight: 800;
+    color: #706a60;
+    margin-right: 2px;
+}
+.ms-qf-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #dbdbdb;
+    background: #ffffff;
+    color: #55524c;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+}
+.ms-qf-btn.has-hit {
+    border-color: #bdaf80;
+    color: #635222;
+    background: #f7f3e8;
+}
+.ms-qf-btn.has-alert-hit {
+    border-color: #f2b4bf;
+    color: #d40023;
+    background: #fdecef;
+}
+.ms-qf-btn.active {
+    background: #191919 !important;
+    color: #ffffff !important;
+    border-color: #988344 !important;
+}
+.ms-qf-cnt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.08);
+    font-size: 11px;
+    font-weight: 800;
+}
+.ms-qf-btn.active .ms-qf-cnt {
+    background: #988344;
+    color: #ffffff;
+}
+
+/* 熟客自動標記徽章 */
+.ms-vip-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #f6f1df;
+    color: #635222;
+    border: 1px solid #bdaf80;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    vertical-align: middle;
+}
+.ms-vip-badge:active {
+    transform: scale(0.96);
+}
+
+/* 輕提示 Toast */
+#ms-book-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%) translateY(20px);
+    z-index: 10020;
+    max-width: 88vw;
+    background: #191919;
+    color: #ffffff;
+    border: 1px solid #bdaf80;
+    padding: 9px 18px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    text-align: center;
+}
+#ms-book-toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+
+@media print {
+    .ms-quick-filter-bar,
+    .ms-copy-summary-btn,
+    .ms-sound-toggle-btn,
+    #ms-book-toast {
+        display: none !important;
+    }
+}
+
+/* ================= v3.6 桌位圖、切位起手選擇與 Session 保活提示 ================= */
+.ms-session-banner {
+    display: none;
+    position: sticky;
+    top: 0;
+    z-index: 9600;
+    background: #d40023;
+    color: #ffffff;
+    padding: 9px 14px;
+    font-size: 13px;
+    font-weight: 800;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+}
+.ms-session-banner.show {
+    display: flex;
+}
+.ms-session-relogin {
+    padding: 5px 12px;
+    border-radius: 8px;
+    border: 1px solid #ffffff;
+    background: #ffffff;
+    color: #d40023;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+/* 切位起手選擇器 (C台起 / A包起 / 智慧) & 檢視模式切換 (列表 / 桌位圖) */
+.ms-seg-group {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid #bdaf80;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #ffffff;
+}
+.ms-seg-btn {
+    padding: 5px 9px;
+    border: none;
+    border-right: 1px solid #e2ddd1;
+    background: transparent;
+    color: #55524c;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+}
+.ms-seg-btn:last-child {
+    border-right: none;
+}
+.ms-seg-btn.active {
+    background: #988344;
+    color: #ffffff;
+}
+
+.ms-view-switch {
+    display: inline-flex;
+    align-items: center;
+    border: 1.5px solid #988344;
+    border-radius: 9px;
+    overflow: hidden;
+    background: #ffffff;
+}
+.ms-view-btn {
+    padding: 6px 12px;
+    border: none;
+    background: transparent;
+    color: #635222;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.ms-view-btn.active {
+    background: #191919;
+    color: #bdaf80;
+}
+
+/* ================= 視覺化鐵板桌位圖 ================= */
+.ms-floorplan-wrap {
+    padding: 12px 14px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.ms-fp-unassigned {
+    background: #faf8f2;
+    border: 1.5px dashed #bdaf80;
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+.ms-fp-section-title {
+    font-size: 12px;
+    font-weight: 800;
+    color: #635222;
+    letter-spacing: 0.4px;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.ms-fp-unassigned-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.ms-fp-pick-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border-radius: 10px;
+    border: 1.5px solid #dbdbdb;
+    background: #ffffff;
+    color: #191919;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.ms-fp-pick-chip.selected {
+    border-color: #988344;
+    background: #f6f1df;
+    box-shadow: 0 0 0 2px rgba(152, 131, 68, 0.25);
+}
+.ms-fp-pick-pax {
+    background: #191919;
+    color: #bdaf80;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.ms-fp-group-label {
+    font-size: 12px;
+    font-weight: 800;
+    color: #706a60;
+    margin: 2px 0 -4px 2px;
+    letter-spacing: 0.5px;
+}
+
+.ms-fp-grid-rooms {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+.ms-fp-grid-tables {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.ms-fp-zone-card {
+    background: #ffffff;
+    border: 1.5px solid #dbdbdb;
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+.ms-fp-zone-card.is-drop-ready {
+    border-color: #988344;
+    box-shadow: 0 0 0 2px rgba(152, 131, 68, 0.22);
+    cursor: pointer;
+}
+.ms-fp-zone-card.is-over {
+    border-color: #d40023;
+}
+.ms-fp-zone-card.is-full {
+    border-color: #988344;
+}
+
+.ms-fp-zone-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: #f4f2ec;
+    border-bottom: 1px solid #dbdbdb;
+}
+.ms-fp-zone-card.is-over .ms-fp-zone-head {
+    background: #fdecef;
+}
+.ms-fp-zone-name {
+    font-size: 16px;
+    font-weight: 800;
+    color: #191919;
+}
+.ms-fp-zone-cap {
+    font-size: 13px;
+    font-weight: 800;
+    color: #635222;
+}
+.ms-fp-zone-card.is-over .ms-fp-zone-cap {
+    color: #d40023;
+}
+
+/* 座位格視覺條 */
+.ms-fp-seats {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 8px 12px 6px;
+}
+.ms-fp-seat-dot {
+    flex: 1 1 0;
+    height: 12px;
+    border-radius: 4px;
+    border: 1px dashed #c8c2b6;
+    background: #faf8f2;
+}
+.ms-fp-seat-dot.filled {
+    border: 1px solid #635222;
+    background: #988344;
+}
+.ms-fp-seat-dot.over {
+    border: 1px solid #d40023;
+    background: #d40023;
+}
+
+.ms-fp-zone-list {
+    padding: 4px 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 46px;
+}
+.ms-fp-empty {
+    font-size: 12px;
+    color: #999999;
+    text-align: center;
+    padding: 10px 4px;
+}
+.ms-fp-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 8px;
+    background: #faf8f2;
+    border: 1px solid #e2ddd1;
+    font-size: 13px;
+}
+.ms-fp-item-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+.ms-fp-item-time {
+    font-weight: 800;
+    color: #635222;
+}
+.ms-fp-item-name {
+    font-weight: 800;
+    color: #191919;
+    text-decoration: none;
+}
+.ms-fp-item-pax {
+    font-weight: 800;
+    color: #988344;
+}
+.ms-fp-item-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+.ms-fp-move-sel {
+    height: 26px;
+    padding: 0 4px;
+    border-radius: 6px;
+    border: 1px solid #c8c2b6;
+    background: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    color: #3a3a3a;
+}
+.ms-fp-unseat-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid #dbdbdb;
+    background: #ffffff;
+    color: #706a60;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    padding: 0;
+}
+
+@media (max-width: 720px) {
+    .ms-fp-grid-rooms,
+    .ms-fp-grid-tables {
+        grid-template-columns: 1fr;
+    }
+}
+@media print {
+    .ms-session-banner,
+    .ms-seg-group,
+    .ms-view-switch {
+        display: none !important;
+    }
+}
+
+/* ================= v3.7 便易性強化樣式 ================= */
+.ms-date-nav-btn {
+    padding: 5px 11px !important;
+    min-width: 72px !important;
+    height: 36px !important;
+    font-size: 13px !important;
+    font-weight: 800 !important;
+    border-radius: 9px !important;
+    white-space: nowrap !important;
+}
+.ms-collapse-tools-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid #bdaf80;
+    background: #faf8f2;
+    color: #635222;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    margin-left: 6px;
+}
+.ms-collapse-tools-btn.is-collapsed {
+    background: #191919;
+    color: #bdaf80;
+    border-color: #988344;
+}
+.ms-tools-collapsed .ms-book-toolbar,
+.ms-tools-collapsed .ms-quick-filter-bar {
+    display: none !important;
+}

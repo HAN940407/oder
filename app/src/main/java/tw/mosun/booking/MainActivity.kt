@@ -3,6 +3,12 @@ package tw.mosun.booking
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -249,6 +255,40 @@ class MainActivity : AppCompatActivity() {
         fun reloadPage() {
             runOnUiThread {
                 webView.reload()
+            }
+        }
+
+        @JavascriptInterface
+        fun vibrateNewBooking() {
+            runOnUiThread {
+                try {
+                    val pattern = longArrayOf(0, 140, 90, 180)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                        vm?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            v?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            v?.vibrate(pattern, -1)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun copyText(text: String) {
+            runOnUiThread {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("mosun", text))
+                } catch (_: Exception) {
+                }
             }
         }
     }

@@ -7,6 +7,57 @@
     if (document.getElementById('ms-edit-fab')) return;
 
     const STORAGE_KEY = 'mosun_tablet_mode_enabled';
+    const NAV_QUEUE_KEY = 'mosun_tablet_nav_queue_v1';
+    let isDirty = false;
+    let dirtyReady = false;
+    setTimeout(() => { dirtyReady = true; }, 600);
+
+    function markDirty() {
+        if (!dirtyReady) return;
+        isDirty = true;
+        const dot = document.getElementById('me-dirty-dot');
+        if (dot) dot.classList.add('show');
+    }
+
+    function clearDirty() {
+        isDirty = false;
+        const dot = document.getElementById('me-dirty-dot');
+        if (dot) dot.classList.remove('show');
+    }
+
+    function confirmLeaveIfDirty() {
+        if (!isDirty) return true;
+        return window.confirm('您有尚未儲存的變更，確定要離開此頁嗎？');
+    }
+
+    window.addEventListener('beforeunload', (e) => {
+        if (isDirty) {
+            e.preventDefault();
+            e.returnValue = '';
+        }
+    });
+
+    function getAdjacentBookings() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(NAV_QUEUE_KEY) || 'null');
+            if (!raw || !Array.isArray(raw.items) || raw.items.length < 2) return null;
+            if (raw.ts && (Date.now() - raw.ts) > 2 * 60 * 60 * 1000) return null;
+            const curSn = getBookingSn();
+            const curIdMatch = (window.location.search || '').match(/[?&]id=([^&]+)/i);
+            const curId = curIdMatch ? decodeURIComponent(curIdMatch[1]) : '';
+            const idx = raw.items.findIndex(item =>
+                (curSn && item.sn === curSn) ||
+                (curId && (String(item.id) === curId || (item.href || '').includes('id=' + curId)))
+            );
+            if (idx < 0) return null;
+            return {
+                index: idx,
+                total: raw.items.length,
+                prev: idx > 0 ? raw.items[idx - 1] : null,
+                next: idx < raw.items.length - 1 ? raw.items[idx + 1] : null
+            };
+        } catch (e) { return null; }
+    }
     const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
     // 記錄移動過的原生節點以便切回原版時完整還原
@@ -106,11 +157,42 @@
 
     function copyText(text) {
         if (!text) return;
+        if (window.AndroidBridge && window.AndroidBridge.copyText) {
+            try {
+                window.AndroidBridge.copyText(text);
+                showToast(`已複製：${text}`);
+                return;
+            } catch (e) {}
+        }
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(() => showToast(`已複製：${text}`)).catch(() => fallbackCopy(text));
         } else {
             fallbackCopy(text);
         }
+    }
+
+    function extractDietaryAlerts(text) {
+        if (!text) return [];
+        const rules = [
+            [/不吃牛|不牛|忌牛|無牛|牛肉過敏/, '不吃牛'],
+            [/不吃豬|不豬|忌豬|無豬/, '不吃豬'],
+            [/不吃羊|不羊|忌羊/, '不吃羊'],
+            [/蝦蟹|甲殼|不吃蝦|不蝦|蝦過敏|不吃蟹|蟹過敏/, '蝦蟹忌口'],
+            [/不吃海鮮|海鮮過敏|貝類|魚過敏|不吃魚/, '海鮮忌口'],
+            [/堅果|花生/, '堅果/花生'],
+            [/不吃生|不生食|全熟|生食過敏/, '不吃生食'],
+            [/不辣|不吃辣|忌辣/, '不辣'],
+            [/無酒|不含酒|酒精|不吃酒|不喝酒/, '無酒'],
+            [/孕婦|懷孕/, '孕婦']
+        ];
+        const found = [];
+        rules.forEach(([re, label]) => {
+            if (re.test(text) && !found.includes(label)) found.push(label);
+        });
+        if (found.length === 0 && /過敏|忌口/.test(text)) {
+            found.push('過敏注意');
+        }
+        return found;
     }
 
     function fallbackCopy(text) {
@@ -147,7 +229,13 @@
         return hit ? hit.textContent.replace(/.*預約編號\s*-\s*/, '').trim() : '';
     }
 
-    // 建立欄位外框並移入原生元件
+    // 建立欄位外框並移入原生元件（人數欄位自動加上 - / + 觸控按鈕）
+    const STEPPER_CFG = {
+        Booking_Person: { min: 1, max: 30 },
+        Booking_BoxTotal: { min: 0, max: 30 },
+        Booking_EatNoBeef: { min: 0, max: 30 }
+    };
+
     function makeField(labelText, controlId) {
         const ctrl = document.getElementById(controlId);
         if (!ctrl) return null;
@@ -158,7 +246,49 @@
         lb.setAttribute('for', controlId);
         lb.textContent = labelText;
         wrap.appendChild(lb);
-        moveNode(ctrl, wrap);
+
+        const cfg = STEPPER_CFG[controlId];
+        if (cfg && !ctrl.disabled && !ctrl.readOnly) {
+            const box = document.createElement('div');
+            box.className = 'me-stepper';
+            const btnMinus = document.createElement('button');
+            btnMinus.type = 'button';
+            btnMinus.className = 'me-step-btn';
+            btnMinus.textContent = '−';
+            btnMinus.setAttribute('aria-label', labelText + '減 1');
+
+            const btnPlus = document.createElement('button');
+            btnPlus.type = 'button';
+            btnPlus.className = 'me-step-btn';
+            btnPlus.textContent = '+';
+            btnPlus.setAttribute('aria-label', labelText + '加 1');
+
+            const adjust = (delta) => {
+                const cur = parseInt(ctrl.value, 10) || 0;
+                let maxVal = cfg.max;
+                if (controlId === 'Booking_EatNoBeef') {
+                    const p = parseInt(getVal('Booking_Person'), 10) || 0;
+                    const b = isRowVisible(document.getElementById('Booking_BoxTotal')) ? (parseInt(getVal('Booking_BoxTotal'), 10) || 0) : 0;
+                    maxVal = Math.max(0, p + b);
+                }
+                const next = Math.max(cfg.min, Math.min(maxVal, cur + delta));
+                if (String(next) !== String(ctrl.value)) {
+                    ctrl.value = String(next);
+                    markDirty();
+                    ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+                    ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            };
+            btnMinus.addEventListener('click', () => adjust(-1));
+            btnPlus.addEventListener('click', () => adjust(1));
+
+            box.appendChild(btnMinus);
+            moveNode(ctrl, box);
+            box.appendChild(btnPlus);
+            wrap.appendChild(box);
+        } else {
+            moveNode(ctrl, wrap);
+        }
         return wrap;
     }
 
@@ -188,8 +318,55 @@
             bBack.type = 'button';
             bBack.className = 'me-btn me-btn-back';
             bBack.textContent = '← 返回列表';
-            bBack.addEventListener('click', () => btns.backBtn.click());
+            bBack.addEventListener('click', () => {
+                if (!confirmLeaveIfDirty()) return;
+                clearDirty();
+                btns.backBtn.click();
+            });
             topLeft.appendChild(bBack);
+        }
+
+        const adj = getAdjacentBookings();
+        if (adj) {
+            const navGrp = document.createElement('div');
+            navGrp.className = 'me-nav-group';
+
+            const bPrev = document.createElement('button');
+            bPrev.type = 'button';
+            bPrev.className = 'me-nav-btn';
+            bPrev.textContent = '‹ 上一筆';
+            bPrev.disabled = !adj.prev;
+            if (adj.prev) {
+                bPrev.title = `${adj.prev.timeLabel} ${adj.prev.name} (${adj.prev.pax}位)`;
+                bPrev.addEventListener('click', () => {
+                    if (!confirmLeaveIfDirty()) return;
+                    clearDirty();
+                    window.location.href = adj.prev.href;
+                });
+            }
+
+            const posEl = document.createElement('span');
+            posEl.className = 'me-nav-pos';
+            posEl.textContent = `${adj.index + 1}/${adj.total}`;
+
+            const bNext = document.createElement('button');
+            bNext.type = 'button';
+            bNext.className = 'me-nav-btn';
+            bNext.textContent = '下一筆 ›';
+            bNext.disabled = !adj.next;
+            if (adj.next) {
+                bNext.title = `${adj.next.timeLabel} ${adj.next.name} (${adj.next.pax}位)`;
+                bNext.addEventListener('click', () => {
+                    if (!confirmLeaveIfDirty()) return;
+                    clearDirty();
+                    window.location.href = adj.next.href;
+                });
+            }
+
+            navGrp.appendChild(bPrev);
+            navGrp.appendChild(posEl);
+            navGrp.appendChild(bNext);
+            topLeft.appendChild(navGrp);
         }
 
         if (sn) {
@@ -231,8 +408,11 @@
             const bSave = document.createElement('button');
             bSave.type = 'button';
             bSave.className = 'me-btn me-btn-save';
-            bSave.textContent = '確認儲存';
-            bSave.addEventListener('click', () => btns.saveBtn.click());
+            bSave.innerHTML = '確認儲存<span class="me-dirty-dot" id="me-dirty-dot"></span>';
+            bSave.addEventListener('click', () => {
+                clearDirty();
+                btns.saveBtn.click();
+            });
             topRight.appendChild(bSave);
         }
 
@@ -427,7 +607,7 @@
             bNote.type = 'button';
             bNote.className = 'me-btn me-btn-note';
             bNote.textContent = '儲存備註';
-            bNote.addEventListener('click', () => btns.noteBtn.click());
+            bNote.addEventListener('click', () => { clearDirty(); btns.noteBtn.click(); });
             adminHead.appendChild(bNote);
         }
         adminNoteCard.appendChild(adminHead);
@@ -553,6 +733,11 @@
             badges.push({ cls: 'me-badge-warn', text: `🥬 素食 ${vegCount} (${vegType})` });
         }
 
+        const dietaryHits = extractDietaryAlerts(`${custNote} ${getVal('Booking_AdNote')}`);
+        dietaryHits.forEach(tag => {
+            badges.push({ cls: 'me-badge-warn', text: `⚠️ ${tag}` });
+        });
+
         // 欄位本身：素食、嬰兒餐椅、推車只要 > 0 即標紅色
         [
             ['Booking_chdTotal', chairs > 0],
@@ -591,9 +776,14 @@
     watchIds.forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
-        el.addEventListener('input', syncHero);
-        el.addEventListener('change', syncHero);
+        el.addEventListener('input', () => { markDirty(); syncHero(); });
+        el.addEventListener('change', () => { markDirty(); syncHero(); });
     });
+    const adNoteEl = document.getElementById('Booking_AdNote');
+    if (adNoteEl) {
+        adNoteEl.addEventListener('input', () => { markDirty(); syncHero(); });
+        adNoteEl.addEventListener('change', () => { markDirty(); syncHero(); });
+    }
 
     // 時段選單會由原頁 AJAX 動態重填，用 MutationObserver 同步顯示
     const classTimeEl = document.getElementById('Booking_ClassTime');
@@ -642,6 +832,7 @@
             }
             const actionEl = document.getElementById('action');
             if (actionEl && form) {
+                clearDirty();
                 actionEl.value = 'CancelOrder';
                 form.submit();
             } else if (targetBtn) {
@@ -710,4 +901,39 @@
         if (localStorage.getItem(STORAGE_KEY) === '0') defaultOn = false;
     } catch (e) {}
     applyMode(defaultOn);
+
+    // ================= 後台 Session 自動保活（每 4 分鐘靜默 ping） =================
+    (function setupEditKeepAlive() {
+        if (!/(^|\.)mosuntop\.tw$/i.test(window.location.hostname)) return;
+        let expiredShown = false;
+        function showSessionExpired() {
+            if (expiredShown) return;
+            expiredShown = true;
+            const bar = document.createElement('div');
+            bar.className = 'me-session-banner show';
+            bar.innerHTML = `
+                <span>⚠️ 後台登入已逾時，請先重新登入以免儲存失敗</span>
+                <button type="button" class="me-session-relogin">重新登入</button>
+            `;
+            bar.querySelector('.me-session-relogin').addEventListener('click', () => {
+                window.location.href = '../login.php';
+            });
+            document.body.prepend(bar);
+        }
+        async function ping() {
+            try {
+                const res = await fetch(`Booking_list.php?Page=1&_ka=${Date.now()}`, { credentials: 'include' });
+                if (res.url && /login\.php/i.test(res.url)) {
+                    showSessionExpired();
+                    return;
+                }
+                const txt = await res.text();
+                if (/login\.php/i.test(txt) && !txt.includes('table-container')) {
+                    showSessionExpired();
+                }
+            } catch (e) {}
+        }
+        setInterval(ping, 4 * 60 * 1000);
+    })();
+
 })();

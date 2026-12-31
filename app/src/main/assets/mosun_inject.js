@@ -10,12 +10,218 @@
     const AUTO_SEAT_KEY = 'mosun_tablet_auto_seat_enabled';
     const STAFF_NOTE_KEY = 'mosun_tablet_staff_notes_v1';
     const HIDE_CANCEL_KEY = 'mosun_tablet_hide_cancelled';
+    const SOUND_ALERT_KEY = 'mosun_tablet_sound_alert';
+    const GUEST_HIST_KEY = 'mosun_tablet_guest_history_v1';
+    const SEAT_START_KEY = 'mosun_tablet_seat_start_mode';
+    const VIEW_STATE_KEY = 'mosun_tablet_view_state_v1';
+    const NAV_QUEUE_KEY = 'mosun_tablet_nav_queue_v1';
+    const TOOLS_COLLAPSE_KEY = 'mosun_tablet_tools_collapsed';
     let autoSeatEnabled = true;
     let hideCancelled = true;
+    let soundAlertEnabled = true;
+    let toolsCollapsed = false;
+    let seatStartMode = 'AUTO'; // 'AUTO' | 'A' | 'C'
+    let bookViewMode = 'LIST';  // 'LIST' | 'FLOOR'
+    let selectedUnassignedId = '';
+    let quickFilterKey = ''; // '', 'veg', 'chair', 'stroller', 'diet', 'unseated', 'large'
     try {
         if (localStorage.getItem(AUTO_SEAT_KEY) === '0') autoSeatEnabled = false;
         if (localStorage.getItem(HIDE_CANCEL_KEY) === '0') hideCancelled = false;
+        if (localStorage.getItem(SOUND_ALERT_KEY) === '0') soundAlertEnabled = false;
+        if (localStorage.getItem(TOOLS_COLLAPSE_KEY) === '1') toolsCollapsed = true;
+        const savedStart = localStorage.getItem(SEAT_START_KEY);
+        if (savedStart === 'A' || savedStart === 'C' || savedStart === 'AUTO') seatStartMode = savedStart;
     } catch (e) {}
+
+    function loadSavedViewState() {
+        try {
+            const st = JSON.parse(localStorage.getItem(VIEW_STATE_KEY) || 'null');
+            if (!st || !st.ts || (Date.now() - st.ts) > 30 * 60 * 1000) return null;
+            return st;
+        } catch (e) { return null; }
+    }
+    function saveViewState() {
+        try {
+            localStorage.setItem(VIEW_STATE_KEY, JSON.stringify({
+                date: selectedDate,
+                meal: selectedMeal,
+                view: bookViewMode,
+                ts: Date.now()
+            }));
+        } catch (e) {}
+    }
+    function saveNavQueue(list) {
+        try {
+            const items = (list || [])
+                .filter(r => r && r.snHref && r.snHref !== '#')
+                .map(r => ({
+                    id: r.id,
+                    sn: r.sn || '',
+                    name: r.name || '',
+                    timeLabel: r.timeLabel || '',
+                    pax: r.pax || 0,
+                    href: r.snHref
+                }));
+            localStorage.setItem(NAV_QUEUE_KEY, JSON.stringify({ ts: Date.now(), items }));
+        } catch (e) {}
+    }
+
+    function showBookToast(msg) {
+        let t = document.getElementById('ms-book-toast');
+        if (!t) {
+            t = document.createElement('div');
+            t.id = 'ms-book-toast';
+            document.body.appendChild(t);
+        }
+        t.textContent = msg;
+        t.classList.add('show');
+        clearTimeout(t._timer);
+        t._timer = setTimeout(() => t.classList.remove('show'), 2600);
+    }
+
+    function copyBookText(text, successMsg) {
+        if (!text) return;
+        if (window.AndroidBridge && window.AndroidBridge.copyText) {
+            try {
+                window.AndroidBridge.copyText(text);
+                showBookToast(successMsg || '已複製到剪貼簿');
+                return;
+            } catch (e) {}
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text)
+                .then(() => showBookToast(successMsg || '已複製到剪貼簿'))
+                .catch(() => fallbackBookCopy(text, successMsg));
+        } else {
+            fallbackBookCopy(text, successMsg);
+        }
+    }
+
+    function fallbackBookCopy(text, successMsg) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+            document.execCommand('copy');
+            showBookToast(successMsg || '已複製到剪貼簿');
+        } catch (e) {}
+        ta.remove();
+    }
+
+    // 過敏與忌口關鍵字偵測
+    function extractDietaryAlerts(text) {
+        if (!text) return [];
+        const rules = [
+            [/不吃牛|不牛|忌牛|無牛|牛肉過敏/, '不吃牛'],
+            [/不吃豬|不豬|忌豬|無豬/, '不吃豬'],
+            [/不吃羊|不羊|忌羊/, '不吃羊'],
+            [/蝦蟹|甲殼|不吃蝦|不蝦|蝦過敏|不吃蟹|蟹過敏/, '蝦蟹忌口'],
+            [/不吃海鮮|海鮮過敏|貝類|魚過敏|不吃魚/, '海鮮忌口'],
+            [/堅果|花生/, '堅果/花生'],
+            [/不吃生|不生食|全熟|生食過敏/, '不吃生食'],
+            [/不辣|不吃辣|忌辣/, '不辣'],
+            [/無酒|不含酒|酒精|不吃酒|不喝酒/, '無酒'],
+            [/孕婦|懷孕/, '孕婦']
+        ];
+        const found = [];
+        rules.forEach(([re, label]) => {
+            if (re.test(text) && !found.includes(label)) found.push(label);
+        });
+        if (found.length === 0 && /過敏|忌口/.test(text)) {
+            found.push('過敏注意');
+        }
+        return found;
+    }
+
+    // 熟客本機紀錄（依手機號碼追蹤不同用餐日期）
+    const guestHistory = (function () {
+        try {
+            return JSON.parse(localStorage.getItem(GUEST_HIST_KEY) || '{}') || {};
+        } catch (e) { return {}; }
+    })();
+
+    function normalizePhoneKey(raw) {
+        const d = (raw || '').replace(/\D/g, '');
+        return d.length >= 8 ? d : '';
+    }
+
+    function recordGuestHistory(recs) {
+        if (!Array.isArray(recs) || recs.length === 0) return;
+        let changed = false;
+        recs.forEach(r => {
+            if (!r || r.isCancelled || !r.dateIso) return;
+            const phoneKey = normalizePhoneKey(r.phoneText);
+            if (!phoneKey) return;
+            if (!guestHistory[phoneKey]) {
+                guestHistory[phoneKey] = { visits: {}, lastTs: Date.now() };
+            }
+            const entry = guestHistory[phoneKey];
+            const note = (r.remark || '').trim().slice(0, 60);
+            const prev = entry.visits[r.dateIso];
+            if (prev === undefined || (note && prev !== note)) {
+                entry.visits[r.dateIso] = note;
+                entry.lastTs = Date.now();
+                changed = true;
+            }
+        });
+        if (!changed) return;
+        const keys = Object.keys(guestHistory);
+        if (keys.length > 500) {
+            keys.sort((a, b) => (guestHistory[a].lastTs || 0) - (guestHistory[b].lastTs || 0));
+            keys.slice(0, keys.length - 450).forEach(k => delete guestHistory[k]);
+        }
+        try { localStorage.setItem(GUEST_HIST_KEY, JSON.stringify(guestHistory)); } catch (e) {}
+    }
+
+    function getRepeatGuestInfo(rec) {
+        const phoneKey = normalizePhoneKey(rec && rec.phoneText);
+        if (!phoneKey || !guestHistory[phoneKey]) return null;
+        const visits = guestHistory[phoneKey].visits || {};
+        const dates = Object.keys(visits).sort();
+        if (dates.length < 2) return null;
+        const prevDates = dates.filter(d => d !== rec.dateIso);
+        const lastDate = prevDates.length > 0 ? prevDates[prevDates.length - 1] : dates[dates.length - 1];
+        return {
+            count: dates.length,
+            lastDate,
+            lastNote: visits[lastDate] || ''
+        };
+    }
+
+    // 新訂位「叮咚」提示音 + 原生震動
+    function playNewBookingChime() {
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            const now = ctx.currentTime;
+            [[659.25, 0, 0.22], [880.0, 0.16, 0.36]].forEach(([freq, offset, dur]) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + offset);
+                gain.gain.setValueAtTime(0.001, now + offset);
+                gain.gain.exponentialRampToValueAtTime(0.22, now + offset + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now + offset);
+                osc.stop(now + offset + dur + 0.02);
+            });
+            setTimeout(() => { try { ctx.close(); } catch (e) {} }, 800);
+        } catch (e) {}
+    }
+
+    function triggerNewBookingAlert() {
+        if (!soundAlertEnabled) return;
+        playNewBookingChime();
+        if (window.AndroidBridge && window.AndroidBridge.vibrateNewBooking) {
+            try { window.AndroidBridge.vibrateNewBooking(); } catch (e) {}
+        }
+    }
 
     function loadStaffNotes() {
         try {
@@ -401,10 +607,42 @@
         if (origLogout) origLogout.click();
     });
 
-    // 新單提醒橫幅（支援非當日新訂位直接跳轉查看該日）
+    // 新單提醒橫幅（持久化於 localStorage，點進訂單再返回不會遺失剩餘新單）
+    const PENDING_NEW_KEY = 'mosun_tablet_pending_new_v1';
     const newOrderBanner = document.createElement('div');
     newOrderBanner.id = 'ms-new-order-banner';
-    let pendingNewOrders = [];
+
+    function loadPendingNewOrders() {
+        try {
+            const arr = JSON.parse(localStorage.getItem(PENDING_NEW_KEY) || '[]');
+            if (!Array.isArray(arr)) return [];
+            const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+            return arr.filter(o => o && o.sn && (!o.ts || o.ts >= cutoff));
+        } catch (e) { return []; }
+    }
+
+    function savePendingNewOrders() {
+        try { localStorage.setItem(PENDING_NEW_KEY, JSON.stringify(pendingNewOrders)); } catch (e) {}
+    }
+
+    function prunePendingByRecords(recs) {
+        if (!Array.isArray(recs) || pendingNewOrders.length === 0) return;
+        const doneSnSet = new Set();
+        recs.forEach(r => {
+            if (!r || !r.sn) return;
+            const checked = r.cb ? r.cb.checked : r.isChecked;
+            if (checked || r.isCancelled) doneSnSet.add(r.sn);
+        });
+        if (doneSnSet.size === 0) return;
+        const before = pendingNewOrders.length;
+        pendingNewOrders = pendingNewOrders.filter(o => !doneSnSet.has(o.sn));
+        if (pendingNewOrders.length !== before) {
+            savePendingNewOrders();
+            renderNewOrderBanner();
+        }
+    }
+
+    let pendingNewOrders = loadPendingNewOrders();
 
     function renderNewOrderBanner() {
         if (pendingNewOrders.length === 0) {
@@ -439,8 +677,7 @@
         newOrderBanner.querySelectorAll('[data-banner-date]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const targetDate = btn.getAttribute('data-banner-date');
-                pendingNewOrders = pendingNewOrders.filter(o => o.dateIso !== targetDate);
-                renderNewOrderBanner();
+                // 僅跳轉至該日，不直接清空，待實際勾選處理或手動按 ✕ 才移除
                 rangeCache.clear();
                 selectedDate = targetDate;
                 selectedMeal = 'ALL';
@@ -450,6 +687,7 @@
         });
         newOrderBanner.querySelector('#ms-banner-close').addEventListener('click', () => {
             pendingNewOrders = [];
+            savePendingNewOrders();
             newOrderBanner.classList.remove('show');
         });
     }
@@ -823,7 +1061,9 @@
             const unassigned = list.filter(r => !getZoneEntry(r.id));
             if (unassigned.length === 0) return;
 
-            const abFirst = shouldOpenABFirst(unassigned);
+            const abFirst = seatStartMode === 'A'
+                ? true
+                : (seatStartMode === 'C' ? false : shouldOpenABFirst(unassigned));
             if (abFirst) usedABFirst = true;
             const baseOrder = abFirst
                 ? ['A', 'B', 'C', 'D', 'E', 'F']
@@ -935,6 +1175,16 @@
     }
 
     let selectedMeal = 'ALL';
+    const restoredViewState = !urlSdate ? loadSavedViewState() : null;
+    if (restoredViewState) {
+        if (restoredViewState.date) selectedDate = restoredViewState.date;
+        if (restoredViewState.meal === 'LUNCH' || restoredViewState.meal === 'DINNER' || restoredViewState.meal === 'ALL') {
+            selectedMeal = restoredViewState.meal;
+        }
+        if (restoredViewState.view === 'FLOOR' || restoredViewState.view === 'LIST') {
+            bookViewMode = restoredViewState.view;
+        }
+    }
     let onlyUnproc = false;
     let onlyCake = false;
     let quickSearchQuery = '';
@@ -1097,6 +1347,14 @@
                 rec.isChecked = !checked;
             } else {
                 rec.isChecked = checked;
+                if (checked && rec.sn) {
+                    const before = pendingNewOrders.length;
+                    pendingNewOrders = pendingNewOrders.filter(o => o.sn !== rec.sn);
+                    if (pendingNewOrders.length !== before) {
+                        savePendingNewOrders();
+                        renderNewOrderBanner();
+                    }
+                }
             }
         } catch (e) {
             alert('更新確認狀態失敗，請檢查網路連線');
@@ -1153,6 +1411,218 @@
         bar.innerHTML = buildZoneBarHtml(activeRecs);
     }
 
+    function getRecNeeds(r) {
+        const detail = getDetailInfo(r);
+        const vegCnt = detail ? (detail.vegCount || 0) : 0;
+        const vegType = detail && detail.vegType ? detail.vegType : '';
+        const chairCnt = detail ? (detail.chairCount || 0) : 0;
+        const strollerCnt = Math.max(r.stroller || 0, detail ? (detail.strollerCount || 0) : 0);
+        const combinedText = [r.remark || '', detail ? (detail.note || '') : '', getStaffNoteText(r.id) || ''].join(' ');
+        const dietAlerts = extractDietaryAlerts(combinedText);
+        const isUnseated = !r.isCancelled && !getZoneEntry(r.id);
+        const isLarge = !r.isCancelled && (r.pax || 0) >= 6;
+        return { detail, vegCnt, vegType, chairCnt, strollerCnt, dietAlerts, isUnseated, isLarge };
+    }
+
+    function buildShiftSummaryText(recs) {
+        const active = recs.filter(r => !r.isCancelled);
+        const mealLabel = selectedMeal === 'LUNCH' ? '午餐' : (selectedMeal === 'DINNER' ? '晚餐' : '全日');
+        let dateTitle = '全部日期';
+        if (selectedDate !== 'ALL') {
+            const parts = parseIsoParts(selectedDate);
+            dateTitle = parts ? `${parts.mo}/${parts.d} (${parts.wd})` : selectedDate;
+        }
+        const totalGroups = active.length;
+        const totalPax = active.reduce((s, r) => s + (r.pax || 0), 0);
+
+        let totalCakes = 0;
+        const cakeList = [];
+        let vegTotal = 0, vegFull = 0, vegLacto = 0;
+        const vegList = [];
+        let chairTotal = 0, strollerTotal = 0;
+        const dietList = [];
+        const largeList = [];
+        const zoneCounts = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
+
+        active.forEach(r => {
+            const n = getRecNeeds(r);
+            const c = getCakeCount(r);
+            if (c > 0) {
+                totalCakes += c;
+                cakeList.push(`${r.timeLabel} ${r.name}(${r.pax}位${c > 1 ? '·蛋糕×' + c : ''})`);
+            }
+            if (n.vegCnt > 0) {
+                vegTotal += n.vegCnt;
+                if (/蛋奶/.test(n.vegType)) vegLacto += n.vegCnt;
+                else vegFull += n.vegCnt;
+                vegList.push(`${r.timeLabel} ${r.name} 素×${n.vegCnt}${n.vegType ? '(' + n.vegType + ')' : ''}`);
+            }
+            chairTotal += n.chairCnt;
+            strollerTotal += n.strollerCnt;
+            if (n.dietAlerts.length > 0) {
+                dietList.push(`${r.timeLabel} ${r.name}：${n.dietAlerts.join('、')}`);
+            }
+            if (n.isLarge) {
+                const z = getZoneEntry(r.id);
+                const zLbl = z && ZONE_LABEL_MAP[z.z] ? ` [${ZONE_LABEL_MAP[z.z]}]` : '';
+                largeList.push(`${r.timeLabel} ${r.name} ${r.pax}位${zLbl}`);
+            }
+            const ze = getZoneEntry(r.id);
+            if (ze && zoneCounts[ze.z] !== undefined) {
+                zoneCounts[ze.z] += (r.pax || 0);
+            }
+        });
+
+        const lines = [
+            `【墨賞訂位交接】${dateTitle} ${mealLabel}`,
+            `總計：${totalGroups} 組 / ${totalPax} 位`,
+            `🎂 蛋糕：${totalCakes} 顆${cakeList.length ? '（' + cakeList.join('、') + '）' : ''}`
+        ];
+        if (vegTotal > 0) {
+            const sub = [vegFull > 0 ? `全素${vegFull}` : '', vegLacto > 0 ? `蛋奶素${vegLacto}` : ''].filter(Boolean).join('/');
+            lines.push(`🥬 素食：${vegTotal} 位${sub ? '（' + sub + '）' : ''} → ${vegList.join('、')}`);
+        } else {
+            lines.push(`🥬 素食：0 位`);
+        }
+        lines.push(`🪑 嬰兒椅：${chairTotal} 張｜🛒 推車：${strollerTotal} 台`);
+        if (dietList.length > 0) {
+            lines.push(`⚠️ 忌口/過敏：\n  - ${dietList.join('\n  - ')}`);
+        }
+        if (largeList.length > 0) {
+            lines.push(`👥 大桌(≥6人)：${largeList.join('、')}`);
+        }
+        const zParts = ZONE_SPECS.map(s => `${s.label} ${zoneCounts[s.code]}/${s.cap}`);
+        lines.push(`📍 桌區人數：${zParts.join('｜')}`);
+        return lines.join('\n');
+    }
+
+    function buildFloorplanHtml(activeRecs) {
+        const unassigned = activeRecs.filter(r => !getZoneEntry(r.id));
+        if (selectedUnassignedId && !unassigned.some(r => r.id === selectedUnassignedId)) {
+            selectedUnassignedId = '';
+        }
+
+        const unassignedHtml = unassigned.length > 0
+            ? `
+                <div class="ms-fp-unassigned">
+                    <div class="ms-fp-section-title">
+                        <span>待排位訂位（${unassigned.length} 組）${selectedUnassignedId ? ' — 請點擊下方任一桌區指派' : ' — 點擊訂位後再點下方桌區即可排位'}</span>
+                    </div>
+                    <div class="ms-fp-unassigned-list">
+                        ${unassigned.map(r => `
+                            <button type="button" class="ms-fp-pick-chip ${selectedUnassignedId === r.id ? 'selected' : ''}" data-fp-pick="${r.id}">
+                                <span>${r.timeLabel}</span>
+                                <span>${(r.name || '未填').replace(/</g, '&lt;')}</span>
+                                <span class="ms-fp-pick-pax">${r.pax}位</span>
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+            `
+            : '';
+
+        const renderZoneCard = (spec) => {
+            const items = activeRecs
+                .filter(r => {
+                    const e = getZoneEntry(r.id);
+                    return e && e.z === spec.code;
+                })
+                .sort((a, b) => (a.timeNum - b.timeNum) || (a.origIndex - b.origIndex));
+
+            const turnSums = {};
+            items.forEach(r => {
+                const t = (getZoneEntry(r.id)?.t) || 1;
+                turnSums[t] = (turnSums[t] || 0) + (r.pax || 0);
+            });
+            const turnKeys = Object.keys(turnSums).map(Number).sort((a, b) => a - b);
+            const primaryUsed = turnSums[1] || (turnKeys.length ? turnSums[turnKeys[0]] : 0);
+            const maxTurnUsed = turnKeys.length ? Math.max(...turnKeys.map(k => turnSums[k])) : 0;
+            const remain = Math.max(0, spec.cap - primaryUsed);
+
+            let cardCls = 'ms-fp-zone-card';
+            if (maxTurnUsed > spec.cap) cardCls += ' is-over';
+            else if (maxTurnUsed === spec.cap) cardCls += ' is-full';
+            if (selectedUnassignedId) cardCls += ' is-drop-ready';
+
+            // 視覺座位格子條（依第一輪主容量顯示）
+            const dots = [];
+            for (let i = 0; i < spec.cap; i++) {
+                const isFilled = i < primaryUsed;
+                const isOverDot = primaryUsed > spec.cap && i >= spec.cap - (primaryUsed - spec.cap);
+                dots.push(`<span class="ms-fp-seat-dot ${isOverDot ? 'over' : (isFilled ? 'filled' : '')}"></span>`);
+            }
+
+            const capText = maxTurnUsed > spec.cap
+                ? `${primaryUsed}/${spec.cap} 位 (超額!)`
+                : (turnKeys.length > 1
+                    ? turnKeys.map(k => `${k > 1 ? (TURN_CIRCLES[k] || ('#' + k)) : '①'}${turnSums[k]}`).join(' ') + ` / ${spec.cap}`
+                    : `${primaryUsed}/${spec.cap} 位 · 剩 ${remain}`);
+
+            const itemsHtml = items.length === 0
+                ? `<div class="ms-fp-empty">${selectedUnassignedId ? '點擊此處指派到此桌' : '尚無排位'}</div>`
+                : items.map(r => {
+                    const entry = getZoneEntry(r.id);
+                    const tMark = (entry && entry.t > 1) ? `<span class="ms-turn-tag">${TURN_CIRCLES[entry.t] || ('#' + entry.t)}</span>` : '';
+                    const n = getRecNeeds(r);
+                    const cakeCnt = getCakeCount(r);
+                    const miniTags = [];
+                    if (cakeCnt > 0) miniTags.push(`<span class="ms-cake-badge">🎂${cakeCnt > 1 ? '×' + cakeCnt : ''}</span>`);
+                    if (n.vegCnt > 0) miniTags.push(`<span class="ms-alert-meta">素×${n.vegCnt}</span>`);
+                    if (n.chairCnt > 0) miniTags.push(`<span class="ms-alert-meta">椅×${n.chairCnt}</span>`);
+                    if (n.strollerCnt > 0) miniTags.push(`<span class="ms-alert-meta">推×${n.strollerCnt}</span>`);
+                    if (n.dietAlerts.length > 0) miniTags.push(`<span class="ms-alert-meta">⚠️${n.dietAlerts[0]}</span>`);
+
+                    const opts = ZONE_SPECS.map(z => `<option value="${z.code}" ${z.code === spec.code ? 'selected' : ''}>${z.label}</option>`).join('');
+                    return `
+                        <div class="ms-fp-item" data-fp-item-row="${r.id}">
+                            <div class="ms-fp-item-left">
+                                ${tMark}
+                                <span class="ms-fp-item-time">${r.timeLabel}</span>
+                                <a class="ms-fp-item-name" href="${r.snHref}">${(r.name || '未填').replace(/</g, '&lt;')}</a>
+                                <span class="ms-fp-item-pax">${r.pax}位</span>
+                                ${miniTags.join('')}
+                            </div>
+                            <div class="ms-fp-item-actions">
+                                <select class="ms-fp-move-sel" data-fp-move="${r.id}" title="切換桌區">${opts}</select>
+                                <button type="button" class="ms-fp-unseat-btn" data-fp-unseat="${r.id}" title="移出排位">✕</button>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+            return `
+                <div class="${cardCls}" data-fp-zone="${spec.code}">
+                    <div class="ms-fp-zone-head">
+                        <span class="ms-fp-zone-name">${spec.label}</span>
+                        <span class="ms-fp-zone-cap">${capText}</span>
+                    </div>
+                    <div class="ms-fp-seats">${dots.join('')}</div>
+                    <div class="ms-fp-zone-list">${itemsHtml}</div>
+                </div>
+            `;
+        };
+
+        const roomSpecs = ZONE_SPECS.filter(z => z.code === 'A' || z.code === 'B');
+        const tableSpecs = ZONE_SPECS.filter(z => z.code !== 'A' && z.code !== 'B');
+        const showRoomsFirst = seatStartMode === 'A';
+
+        const roomsBlock = `
+            <div class="ms-fp-group-label">包廂區（A包 10位 / B包 10位）</div>
+            <div class="ms-fp-grid-rooms">${roomSpecs.map(renderZoneCard).join('')}</div>
+        `;
+        const tablesBlock = `
+            <div class="ms-fp-group-label">鐵板台（C台 9位 / D台 10位 / E台 9位 / F台 9位）</div>
+            <div class="ms-fp-grid-tables">${tableSpecs.map(renderZoneCard).join('')}</div>
+        `;
+
+        return `
+            <div class="ms-floorplan-wrap" id="ms-floorplan-view">
+                ${unassignedHtml}
+                ${showRoomsFirst ? (roomsBlock + tablesBlock) : (tablesBlock + roomsBlock)}
+            </div>
+        `;
+    }
+
     function renderBookSheet() {
         returnAllCheckboxesToTable();
 
@@ -1165,9 +1635,43 @@
             if (onlyUnproc && checked) return false;
             return true;
         });
+        saveViewState();
+        bookSheet.classList.toggle('ms-tools-collapsed', toolsCollapsed);
+        recordGuestHistory(activeRecords);
+        prunePendingByRecords(activeRecords);
+        renderNewOrderBanner();
         scheduleDetailSync(baseFiltered);
         const totalCakes = baseFiltered.reduce((acc, r) => acc + getCakeCount(r), 0);
-        const filtered = onlyCake ? baseFiltered.filter(r => getCakeCount(r) > 0) : baseFiltered;
+
+        // 計算特殊需求快篩筆數
+        const qfCounts = { veg: 0, chair: 0, stroller: 0, diet: 0, unseated: 0, large: 0 };
+        baseFiltered.forEach(r => {
+            if (r.isCancelled) return;
+            const n = getRecNeeds(r);
+            if (n.vegCnt > 0) qfCounts.veg++;
+            if (n.chairCnt > 0) qfCounts.chair++;
+            if (n.strollerCnt > 0) qfCounts.stroller++;
+            if (n.dietAlerts.length > 0) qfCounts.diet++;
+            if (n.isUnseated) qfCounts.unseated++;
+            if (n.isLarge) qfCounts.large++;
+        });
+
+        let filtered = onlyCake ? baseFiltered.filter(r => getCakeCount(r) > 0) : baseFiltered;
+        if (quickFilterKey) {
+            filtered = filtered.filter(r => {
+                if (r.isCancelled) return false;
+                const n = getRecNeeds(r);
+                if (quickFilterKey === 'veg') return n.vegCnt > 0;
+                if (quickFilterKey === 'chair') return n.chairCnt > 0;
+                if (quickFilterKey === 'stroller') return n.strollerCnt > 0;
+                if (quickFilterKey === 'diet') return n.dietAlerts.length > 0;
+                if (quickFilterKey === 'unseated') return n.isUnseated;
+                if (quickFilterKey === 'large') return n.isLarge;
+                return true;
+            });
+        }
+
+        saveNavQueue(filtered);
 
         // 登入／切換日期後若開啟自動切位，自動幫未排位訂位切位
         if (autoSeatEnabled && !isMerging && filtered.length > 0) {
@@ -1175,7 +1679,7 @@
             if (hasUnassigned) {
                 const autoRes = autoAssignZones(filtered);
                 if (autoRes.assignedCount > 0) {
-                    seatHintText = autoRes.usedABFirst ? '自動切位 (AB優先)' : '自動切位 (CDEFAB)';
+                    seatHintText = seatStartMode === 'A' ? '自動切位 (A包起)' : (seatStartMode === 'C' ? '自動切位 (C台起)' : (autoRes.usedABFirst ? '自動切位 (智慧·AB優先)' : '自動切位 (智慧·C台起)'));
                 }
             }
         }
@@ -1217,9 +1721,9 @@
         bookSheet.innerHTML = `
             <div class="ms-book-topbar">
                 <div class="ms-ledger-date-heading">
-                    <button type="button" class="ms-date-nav-btn" id="ms-prev-day-btn" title="前一天">◀</button>
+                    <button type="button" class="ms-date-nav-btn" id="ms-prev-day-btn" title="前一天">◀ 前一天</button>
                     ${dateHeadingHtml}
-                    <button type="button" class="ms-date-nav-btn" id="ms-next-day-btn" title="後一天">▶</button>
+                    <button type="button" class="ms-date-nav-btn" id="ms-next-day-btn" title="後一天">後一天 ▶</button>
                     <span class="ms-date-controls">
                         <select class="ms-date-picker-select" id="ms-date-select" aria-label="切換日期">
                             ${dateOptionsHtml}
@@ -1236,6 +1740,7 @@
                         <button type="button" class="ms-meal-btn ${selectedMeal === 'DINNER' ? 'active' : ''}" data-meal="DINNER">晚</button>
                         <button type="button" class="ms-meal-btn ${selectedMeal === 'ALL' ? 'active' : ''}" data-meal="ALL">全天</button>
                     </div>
+                    <button type="button" class="ms-collapse-tools-btn ${toolsCollapsed ? 'is-collapsed' : ''}" id="ms-collapse-tools-btn" title="收合或展開上方工具列與快篩">${toolsCollapsed ? '▾ 展開工具' : '▴ 收合工具'}</button>
                 </div>
             </div>
 
@@ -1246,8 +1751,19 @@
                     <button type="button" class="ms-mini-btn ${selectedDate === 'ALL' ? 'active' : ''}" data-jump="all">本頁全部</button>
                     <button type="button" class="ms-mini-btn ${onlyUnproc ? 'active' : ''}" id="ms-only-unproc-btn">只看未確認</button>
                     <button type="button" class="ms-mini-btn ${hideCancelled ? 'active' : ''}" id="ms-hide-cancel-btn">${hideCancelled ? '已隱藏取消' : '顯示取消中'}</button>
+                    <div class="ms-view-switch" title="切換訂位列表或鐵板桌位圖">
+                        <button type="button" class="ms-view-btn ${bookViewMode === 'LIST' ? 'active' : ''}" data-view-mode="LIST">📋 訂位列表</button>
+                        <button type="button" class="ms-view-btn ${bookViewMode === 'FLOOR' ? 'active' : ''}" data-view-mode="FLOOR">🗺️ 鐵板桌位圖</button>
+                    </div>
+                    <div class="ms-seg-group" title="選擇自動切位的開桌起手順序">
+                        <button type="button" class="ms-seg-btn ${seatStartMode === 'C' ? 'active' : ''}" data-seat-start="C">C台起</button>
+                        <button type="button" class="ms-seg-btn ${seatStartMode === 'A' ? 'active' : ''}" data-seat-start="A">A包起</button>
+                        <button type="button" class="ms-seg-btn ${seatStartMode === 'AUTO' ? 'active' : ''}" data-seat-start="AUTO">智慧</button>
+                    </div>
                     <button type="button" class="${autoSeatEnabled ? 'ms-clear-seat-btn' : 'ms-auto-seat-btn'}" id="ms-toggle-seat-btn">${autoSeatEnabled ? '✕ 取消切位' : '🤖 自動切位'}</button>
                     <button type="button" class="ms-print-btn" id="ms-sheet-print-btn">🖨️ 列印 (A4)</button>
+                    <button type="button" class="ms-copy-summary-btn" id="ms-copy-summary-btn" title="複製當日午/晚餐交接摘要貼到 LINE">📋 複製交接摘要</button>
+                    <button type="button" class="ms-sound-toggle-btn ${soundAlertEnabled ? '' : 'is-muted'}" id="ms-sound-toggle-btn" title="新進未處理訂位提示音與震動">${soundAlertEnabled ? '🔔 提醒音' : '🔕 靜音'}</button>
                     <span class="ms-quick-search-wrap">
                         <input type="text" class="ms-quick-search-input" id="ms-quick-search" placeholder="快搜姓名/電話後3碼" value="${quickSearchQuery.replace(/"/g, '&quot;')}">
                         <button type="button" class="ms-quick-search-clear ${quickSearchQuery ? 'show' : ''}" id="ms-quick-search-clear" title="清除搜尋">✕</button>
@@ -1261,11 +1777,22 @@
                 </div>
             </div>
 
+            <div class="ms-quick-filter-bar" id="ms-quick-filter-bar">
+                <span class="ms-qf-label">快篩：</span>
+                <button type="button" class="ms-qf-btn ${quickFilterKey === 'veg' ? 'active' : (qfCounts.veg > 0 ? 'has-alert-hit' : '')}" data-qf="veg">🥬 素食 <span class="ms-qf-cnt">${qfCounts.veg}</span></button>
+                <button type="button" class="ms-qf-btn ${quickFilterKey === 'chair' ? 'active' : (qfCounts.chair > 0 ? 'has-alert-hit' : '')}" data-qf="chair">🪑 嬰兒椅 <span class="ms-qf-cnt">${qfCounts.chair}</span></button>
+                <button type="button" class="ms-qf-btn ${quickFilterKey === 'stroller' ? 'active' : (qfCounts.stroller > 0 ? 'has-alert-hit' : '')}" data-qf="stroller">🛒 推車 <span class="ms-qf-cnt">${qfCounts.stroller}</span></button>
+                <button type="button" class="ms-qf-btn ${quickFilterKey === 'diet' ? 'active' : (qfCounts.diet > 0 ? 'has-alert-hit' : '')}" data-qf="diet">⚠️ 忌口/過敏 <span class="ms-qf-cnt">${qfCounts.diet}</span></button>
+                <button type="button" class="ms-qf-btn ${quickFilterKey === 'unseated' ? 'active' : (qfCounts.unseated > 0 ? 'has-hit' : '')}" data-qf="unseated">📍 未排位 <span class="ms-qf-cnt">${qfCounts.unseated}</span></button>
+                <button type="button" class="ms-qf-btn ${quickFilterKey === 'large' ? 'active' : (qfCounts.large > 0 ? 'has-hit' : '')}" data-qf="large">👥 大桌≥6人 <span class="ms-qf-cnt">${qfCounts.large}</span></button>
+            </div>
+
             <div class="ms-zone-bar" id="ms-zone-bar">
                 ${buildZoneBarHtml(activeRecs)}
             </div>
 
-            <div class="ms-ledger-wrap">
+            ${bookViewMode === 'FLOOR' ? buildFloorplanHtml(activeRecs) : ''}
+            <div class="ms-ledger-wrap" style="${bookViewMode === 'FLOOR' ? 'display:none;' : ''}">
                 <table class="ms-ledger-table">
                     <thead>
                         <tr>
@@ -1338,13 +1865,18 @@
             } else if (cakeStatus === 'SAME_DAY') {
                 remarkParts.push(`<span class="ms-nocake-badge">當日訂(無蛋糕)</span>`);
             }
-            const vegCnt = detail ? (detail.vegCount || 0) : 0;
-            const vegType = detail && detail.vegType ? `(${detail.vegType})` : '';
-            const chairCnt = detail ? (detail.chairCount || 0) : 0;
-            const strollerCnt = Math.max(r.stroller || 0, detail ? (detail.strollerCount || 0) : 0);
-            if (vegCnt > 0) remarkParts.push(`<span class="ms-alert-meta">素食×${vegCnt}${vegType}</span>`);
-            if (chairCnt > 0) remarkParts.push(`<span class="ms-alert-meta">嬰兒椅×${chairCnt}</span>`);
-            if (strollerCnt > 0) remarkParts.push(`<span class="ms-alert-meta">推車×${strollerCnt}</span>`);
+            const needs = getRecNeeds(r);
+            const vegType = needs.vegType ? `(${needs.vegType})` : '';
+            if (needs.vegCnt > 0) remarkParts.push(`<span class="ms-alert-meta">素食×${needs.vegCnt}${vegType}</span>`);
+            if (needs.chairCnt > 0) remarkParts.push(`<span class="ms-alert-meta">嬰兒椅×${needs.chairCnt}</span>`);
+            if (needs.strollerCnt > 0) remarkParts.push(`<span class="ms-alert-meta">推車×${needs.strollerCnt}</span>`);
+            needs.dietAlerts.forEach(tag => {
+                remarkParts.push(`<span class="ms-alert-meta">⚠️ ${tag}</span>`);
+            });
+            const vipInfo = getRepeatGuestInfo(r);
+            const vipBadgeHtml = vipInfo
+                ? `<button type="button" class="ms-vip-badge" data-vip-date="${vipInfo.lastDate}" data-vip-note="${(vipInfo.lastNote || '').replace(/"/g, '&quot;')}" title="上次來訪：${vipInfo.lastDate}${vipInfo.lastNote ? '｜' + vipInfo.lastNote : ''}">⭐熟客×${vipInfo.count}</button>`
+                : '';
             if (r.amount) remarkParts.push(`<span class="ms-remark-pay">$${r.amount}</span>`);
             if (r.isCancelled) remarkParts.push(`<span class="ms-remark-meta" style="background:#fdecef;color:#d40023;">已取消</span>`);
             if (r.remark) remarkParts.push(`<span class="ms-remark-text">${r.remark}</span>`);
@@ -1366,7 +1898,7 @@
                     </label>
                 </td>
                 <td class="col-name">
-                    <a class="ms-name-link" href="${r.snHref}">${r.name || '（未填）'}</a>${typeDot}
+                    <a class="ms-name-link" href="${r.snHref}">${r.name || '（未填）'}</a>${typeDot}${vipBadgeHtml}
                 </td>
                 <td class="col-pax">${r.pax >= 6 ? `<span class="ms-pax-big">${r.pax}</span>` : r.pax}</td>
                 <td class="col-phone" title="${r.sn}">
@@ -1514,6 +2046,14 @@
             selectedDate = e.target.value;
             loadMergedDate(selectedDate);
         });
+        const collapseBtn = bookSheet.querySelector('#ms-collapse-tools-btn');
+        if (collapseBtn) {
+            collapseBtn.addEventListener('click', () => {
+                toolsCollapsed = !toolsCollapsed;
+                try { localStorage.setItem(TOOLS_COLLAPSE_KEY, toolsCollapsed ? '1' : '0'); } catch (e) {}
+                renderBookSheet();
+            });
+        }
         bookSheet.querySelectorAll('.ms-meal-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 seatHintText = '';
@@ -1534,6 +2074,75 @@
             onlyCake = !onlyCake;
             renderBookSheet();
         });
+        bookSheet.querySelectorAll('[data-view-mode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                bookViewMode = btn.getAttribute('data-view-mode') || 'LIST';
+                selectedUnassignedId = '';
+                renderBookSheet();
+            });
+        });
+        bookSheet.querySelectorAll('[data-seat-start]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-seat-start') || 'AUTO';
+                seatStartMode = mode;
+                try { localStorage.setItem(SEAT_START_KEY, mode); } catch (e) {}
+                // 切換起手桌區時立即以新順序重排目前畫面訂位
+                autoSeatEnabled = true;
+                try { localStorage.setItem(AUTO_SEAT_KEY, '1'); } catch (e) {}
+                filtered.forEach(r => { delete zoneMap[r.id]; });
+                const res = autoAssignZones(filtered);
+                seatHintText = mode === 'A' ? '自動切位 (A包起)' : (mode === 'C' ? '自動切位 (C台起)' : (res.usedABFirst ? '自動切位 (智慧·AB優先)' : '自動切位 (智慧·C台起)'));
+                showBookToast(mode === 'A' ? '已切換為「A包開始」排位' : (mode === 'C' ? '已切換為「C台開始」排位' : '已切換為「智慧判斷」排位'));
+                renderBookSheet();
+            });
+        });
+        if (bookViewMode === 'FLOOR') {
+            bookSheet.querySelectorAll('[data-fp-pick]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const rid = btn.getAttribute('data-fp-pick') || '';
+                    selectedUnassignedId = (selectedUnassignedId === rid) ? '' : rid;
+                    renderBookSheet();
+                });
+            });
+            bookSheet.querySelectorAll('[data-fp-zone]').forEach(card => {
+                card.addEventListener('click', (e) => {
+                    if (!selectedUnassignedId) return;
+                    if (e.target.closest('a, select, button')) return;
+                    const z = card.getAttribute('data-fp-zone');
+                    const rec = activeRecs.find(r => r.id === selectedUnassignedId);
+                    if (rec && z) {
+                        setZoneEntry(rec.id, z, 1, rec.dateIso);
+                        selectedUnassignedId = '';
+                        showBookToast(`已將 ${rec.name || '訂位'} 指派至 ${ZONE_LABEL_MAP[z] || z}`);
+                        renderBookSheet();
+                    }
+                });
+            });
+            bookSheet.querySelectorAll('[data-fp-move]').forEach(sel => {
+                sel.addEventListener('click', (e) => e.stopPropagation());
+                sel.addEventListener('change', (e) => {
+                    const rid = sel.getAttribute('data-fp-move');
+                    const newZ = sel.value;
+                    const rec = activeRecs.find(r => r.id === rid);
+                    if (rec && newZ) {
+                        const oldEntry = getZoneEntry(rid);
+                        setZoneEntry(rid, newZ, oldEntry ? oldEntry.t : 1, rec.dateIso);
+                        renderBookSheet();
+                    }
+                });
+            });
+            bookSheet.querySelectorAll('[data-fp-unseat]').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const rid = btn.getAttribute('data-fp-unseat');
+                    if (rid) {
+                        delete zoneMap[rid];
+                        saveZones(zoneMap);
+                        renderBookSheet();
+                    }
+                });
+            });
+        }
         bookSheet.querySelector('#ms-toggle-seat-btn').addEventListener('click', () => {
             if (autoSeatEnabled) {
                 // 取消切位：關閉自動切位並清除目前畫面排位
@@ -1547,12 +2156,43 @@
                 autoSeatEnabled = true;
                 try { localStorage.setItem(AUTO_SEAT_KEY, '1'); } catch (e) {}
                 const res = autoAssignZones(filtered);
-                seatHintText = res.usedABFirst ? '自動切位 (AB優先)' : '自動切位 (CDEFAB)';
+                seatHintText = seatStartMode === 'A' ? '自動切位 (A包起)' : (seatStartMode === 'C' ? '自動切位 (C台起)' : (res.usedABFirst ? '自動切位 (智慧·AB優先)' : '自動切位 (智慧·C台起)'));
             }
             renderBookSheet();
         });
         bookSheet.querySelector('#ms-sheet-print-btn').addEventListener('click', () => {
             (window.AndroidBridge && window.AndroidBridge.printPage) ? window.AndroidBridge.printPage() : window.print();
+        });
+        bookSheet.querySelector('#ms-copy-summary-btn').addEventListener('click', () => {
+            const txt = buildShiftSummaryText(baseFiltered);
+            copyBookText(txt, '已複製交接摘要，可直接貼上 LINE');
+        });
+        bookSheet.querySelector('#ms-sound-toggle-btn').addEventListener('click', () => {
+            soundAlertEnabled = !soundAlertEnabled;
+            try { localStorage.setItem(SOUND_ALERT_KEY, soundAlertEnabled ? '1' : '0'); } catch (e) {}
+            if (soundAlertEnabled) {
+                playNewBookingChime();
+                showBookToast('已開啟新訂位提示音與震動');
+            } else {
+                showBookToast('已切換為靜音');
+            }
+            renderBookSheet();
+        });
+        bookSheet.querySelectorAll('.ms-qf-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const key = btn.getAttribute('data-qf') || '';
+                quickFilterKey = (quickFilterKey === key) ? '' : key;
+                renderBookSheet();
+            });
+        });
+        bookSheet.querySelectorAll('.ms-vip-badge').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const d = btn.getAttribute('data-vip-date') || '';
+                const n = btn.getAttribute('data-vip-note') || '';
+                showBookToast(`⭐ 熟客紀錄｜上次來訪：${d}${n ? '｜備註：' + n : ''}`);
+            });
         });
         bookSheet.querySelectorAll('[data-jump]').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -1581,20 +2221,25 @@
                 if (r.sn && !knownSnSet.has(r.sn)) {
                     knownSnSet.add(r.sn);
                     if (!r.isChecked && !r.isCancelled) {
-                        pendingNewOrders.push({
-                            sn: r.sn,
-                            dateIso: r.dateIso,
-                            timeLabel: r.timeLabel,
-                            name: r.name,
-                            pax: r.pax
-                        });
-                        foundAny = true;
+                        if (!pendingNewOrders.some(o => o.sn === r.sn)) {
+                            pendingNewOrders.push({
+                                sn: r.sn,
+                                dateIso: r.dateIso,
+                                timeLabel: r.timeLabel,
+                                name: r.name,
+                                pax: r.pax,
+                                ts: Date.now()
+                            });
+                            savePendingNewOrders();
+                            foundAny = true;
+                        }
                     }
                 }
             });
 
             if (foundAny) {
                 renderNewOrderBanner();
+                triggerNewBookingAlert();
             }
 
             const twoDay = await fetchAllPagesInRange(todayIso, tomorrowIso, true);
@@ -1608,6 +2253,37 @@
             .catch(() => {});
 
         setInterval(checkNewBookingsSilently, 5 * 60 * 1000);
+
+        // 後台 Session 自動保活（每 4 分鐘靜默 ping，逾時即頂部提醒防掉資料）
+        let sessionExpiredBannerShown = false;
+        function showListSessionExpired() {
+            if (sessionExpiredBannerShown) return;
+            sessionExpiredBannerShown = true;
+            const bar = document.createElement('div');
+            bar.className = 'ms-session-banner show';
+            bar.innerHTML = `
+                <span>⚠️ 後台登入已逾時，請先重新登入以免操作失效</span>
+                <button type="button" class="ms-session-relogin">重新登入</button>
+            `;
+            bar.querySelector('.ms-session-relogin').addEventListener('click', () => {
+                window.location.href = '../login.php';
+            });
+            document.body.prepend(bar);
+        }
+        async function keepSessionAlive() {
+            try {
+                const res = await fetch(`Booking_list.php?Page=1&_ka=${Date.now()}`, { credentials: 'include' });
+                if (res.url && /login\.php/i.test(res.url)) {
+                    showListSessionExpired();
+                    return;
+                }
+                const txt = await res.text();
+                if (/login\.php/i.test(txt) && !txt.includes('table-container')) {
+                    showListSessionExpired();
+                }
+            } catch (e) {}
+        }
+        setInterval(keepSessionAlive, 4 * 60 * 1000);
     }
 
     // 右下角切換鈕

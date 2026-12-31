@@ -635,3 +635,112 @@ body.ms-edit-mode #ms-edit-shell .me-field.is-alert select {
     color: var(--me-red) !important;
     font-weight: 800 !important;
 }
+
+/* Session 逾時提醒條 */
+.me-session-banner {
+    display: none;
+    position: sticky;
+    top: 0;
+    z-index: 9600;
+    background: #d40023;
+    color: #ffffff;
+    padding: 9px 14px;
+    font-size: 13px;
+    font-weight: 800;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.me-session-banner.show {
+    display: flex;
+}
+.me-session-relogin {
+    padding: 5px 12px;
+    border-radius: 8px;
+    border: none;
+    background: #ffffff;
+    color: #d40023;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+/* ================= v3.7 上一筆/下一筆 & 人數 +/- 步進器 ================= */
+.me-nav-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(189, 175, 128, 0.35);
+    border-radius: 9px;
+    padding: 2px 4px;
+}
+.me-nav-btn {
+    padding: 5px 10px;
+    border: none;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fafaf9;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.me-nav-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+.me-nav-pos {
+    font-size: 12px;
+    font-weight: 700;
+    color: #bdaf80;
+    padding: 0 5px;
+    white-space: nowrap;
+}
+
+.me-stepper {
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+}
+.me-step-btn {
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    border: 1px solid #bdaf80;
+    background: #f7f3e8;
+    color: #635222;
+    font-size: 20px;
+    font-weight: 800;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.me-step-btn:active {
+    background: #988344;
+    color: #ffffff;
+    transform: scale(0.95);
+}
+body.ms-edit-mode #ms-edit-shell .me-stepper input[type="text"] {
+    text-align: center !important;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+    min-width: 0 !important;
+    flex: 1 1 0 !important;
+}
+.me-dirty-dot {
+    display: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #fbbf24;
+    margin-left: 4px;
+}
+.me-dirty-dot.show {
+    display: inline-block;
+}

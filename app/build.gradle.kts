@@ -11,8 +11,8 @@ android {
         applicationId = "tw.mosun.booking"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "3.4.0"
+        versionCode = 19
+        versionName = "3.7.0"
     }
 
     buildTypes {
